@@ -347,7 +347,8 @@ function frame(now) {
   // 阴影贴图隔帧更新：小行星自转很慢（60 fps 下每帧约 0.0005 rad），阴影滞后一帧的位移不到 2 cm，肉眼不可见，
   // 但阴影通道（33 万三角形写入 4096² 贴图）的开销省掉一半，帧率更稳。
   if ((frameNo++ & 1) === 0) renderer.shadowMap.needsUpdate = true;
-  const s = cine && ending.stage === 'reentry' ? ending.sceneB : scene;
+  // 结局演出：out（主场景，小行星）→ sep（地球为背景的分离场景）→ reentry（再入大气）
+  const s = (cine && ending.currentScene()) || scene;
   if (useComposer) { renderPass.scene = s; composer.render(); } else renderer.render(s, camera);
 }
 

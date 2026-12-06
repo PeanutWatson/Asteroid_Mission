@@ -210,6 +210,7 @@ export class Probe {
     wall.push(new THREE.Vector2(0.375, 0.085), new THREE.Vector2(0.36, 0.13), new THREE.Vector2(0.13, 0.55), new THREE.Vector2(0.12, 0.57), new THREE.Vector2(0.0, 0.575));
     cap.add(shadow(new THREE.Mesh(new THREE.LatheGeometry(wall, 40), m.capsule)));
     cap.position.set(0, -0.12, BODY_APOTHEM + 0.02);
+    cap.name = 'capsule';                             // 结局演出里按名字从探测器克隆体上摘下返回舱
     g.add(cap);
     this.capsule = cap;
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.41, 0.035, 10, 40), m.dark);   // 嵌入口安装环（推断，非实测）

@@ -7,7 +7,7 @@
 //     否则 8 倍压缩下 3 秒窗口只剩 0.375 秒，根本无法操作。
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { clamp, lerp, fmt, smoothstep, DEG } from './util.js';
+import { clamp, lerp, fmt, fmtSigned, smoothstep, DEG } from './util.js';
 import { attitudeControl } from './physics.js';
 import { ARM_REACH } from './probe.js';
 
@@ -70,7 +70,7 @@ export class Mission {
     this.wingT = quick ? 1 : 0; this.wingTarget = 1;
     this.legsT = 0; this.legsTarget = 0; this.armT = 0; this.armTarget = 0;
     this.tentExt = 0; this.tentHold = false; this.tentRate = 0;      // 采样触手：已伸出长度 / 是否由 updTouch 直接驱动 / 当前伸出速率
-    this.t0 = 0; this.realTime = 0; this.grace = 0; this.failReason = ''; this.warnings = []; this.hint = ''; this.hintT = 0;
+    this.t0 = 0; this.realTime = 0; this.grace = 0; this.failReason = ''; this.failPhase = ''; this.warnings = []; this.hint = ''; this.hintT = 0; this.guide = null;
     this.cleared = false; this.clearT = 0; this.matched = false; this.atTouch = false; this.warnedLow = false; this.warnedOther = false;
     this.pressOn = false; this.gasOn = false; this.pressT = 0; this.holdT = 0; this.winT = 0; this.subT = 0; this.point = 0; this.posErr = 0;
     this.sampleMass = 0; this.massTarget = 0; this.aborts = 0; this.lastAbort = ''; this.catapulted = false; this.tSample = 0; this.report = null; this.radar = null;
@@ -275,7 +275,7 @@ export class Mission {
     if (!isEnd(this.phase)) this.updateFail(dt);
     this.updateMechanisms(dt);
     this.updateWarnings();
-    if ((this.hintT += dt) > 0.15) { this.hintT = 0; this.updateHint(); }
+    if ((this.hintT += dt) > 0.15) { this.hintT = 0; this.updateGuide(); }
   }
 
   // 载荷扫描：采样点进入载荷视场（机体 −Y 方向，半角 scanFovDeg）且距离足够时，扫描 scanTime 秒后给出分析结果
@@ -345,7 +345,7 @@ export class Mission {
   }
   fail(reason) {
     if (this.phase === 'failed' || this.phase === 'done') return;
-    this.phase = 'failed'; this.failReason = reason; this.sub = null; this.hint = '';
+    this.failPhase = this.phase; this.phase = 'failed'; this.failReason = reason; this.sub = null; this.hint = '';
     this.probe.brushOn = false; this.gasOn = false; this.pressOn = false;
     this.audio.gas(false); this.audio.drill(false); this.audio.fail();
     this.note('任务失败：' + reason, 'fail');
@@ -699,39 +699,205 @@ export class Mission {
     return out;
   }
 
-  // 当前该做什么（检查单下方的一行提示）
-  updateHint() {
-    const m = this.m, S = CONFIG.sampling, A = S.anchor, T = S.touch, H = S.hover;
-    let h = '';
+  // 当前该做什么、要做到什么、正在做什么 —— 中央引导卡的结构化数据（HUD 只渲染，不做逻辑判断）
+  //   guide.status   正在做什么（阶段 · 子状态）
+  //   guide.goal     要做到什么（一句话目标）
+  //   guide.conds    达成条件，逐条亮灯：[{ label, value, limit, ok }]（limit 为空串表示没有目标值）
+  //   guide.action   现在该做什么
+  //   guide.keys     当前用得上的按键：[[键, 作用], ...]
+  //   guide.progress 计时类步骤的进度：{ label, text, t, max, urgent } 或 null
+  // this.hint 保留为 action 的纯文本（兜底 / 日志用）。
+  updateGuide() {
+    const m = this.m, S = CONFIG.sampling, A = S.anchor, T = S.touch, H = S.hover, P = CONFIG.payload, PR = CONFIG.propulsion;
+    const g = { status: PHASE_NAMES[this.phase] || '', goal: '', conds: [], action: '', keys: [], progress: null };
+    const cond = (label, value, limit, ok) => g.conds.push({ label, value, limit, ok: !!ok });   // limit 为空串表示没有目标值
+    const prog = (label, text, t, max, urgent) => { g.progress = { label, text, t, max, urgent: !!urgent }; };
+    const altNum = m.hit ? fmt(m.alt, 2) : '无回波';
+    const lateralOk = m.lateral <= 1.0;
     switch (this.phase) {
-      case 'cruise': h = m.surfDist < 300 && m.closing > 0.15 ? '接近速度偏快：掉头用主发动机反推，或用 RCS 制动' : 'W/S/A/D 平移 · R/F 升降 · IJKL/UO 姿态 · Shift 主发动机 · Z/X 油门'; break;
-      case 'survey': h = !this.site.scanned ? '把机体底部（采样面）对准采样点，距离 < ' + CONFIG.payload.scanRange + ' m，按 1 打开多光谱相机扫描' : 'B 换点 · 鼠标左键点表面选点 · T 换模式 · Enter 进入下降阶段'; break;
-      case 'descent':
-        if (!this.cleared) h = m.siteAlt > S.hoverAltMax ? '飞抵采样点上空 30 m（当前高差 ' + fmt(m.siteAlt, 1) + ' m）' : m.siteAlt < S.hoverAltMin ? '回到 20 m 以上再匹配自转' : !this.auto ? '按 M 接通姿态匹配' : '用 RCS 把相对速度压到 ' + S.relSpeedTol + ' m/s 以内，水平偏差 ≤ ' + S.lateralTol + ' m';
-        else h = this.atTouch ? '按 E 开始' + MODE_NAMES[this.mode] : '按住 F 垂直下降（下降率 ≤ ' + S.descentRateMax + ' m/s），接近 ' + this.hoverAltFor() + ' m 时按 R 制动';
+      case 'cruise': {
+        const M = CONFIG.mission;
+        g.status = '巡航阶段 · 接近小行星';
+        g.goal = '接近到距表面 ≤ ' + M.cruiseDoneDist + ' m，并把接近速度压到 ≤ 0.10 m/s';
+        cond('距表面', fmt(m.surfDist, 1), '≤ ' + M.cruiseDoneDist + ' m', m.surfDist <= M.cruiseDoneDist);
+        cond('接近速度', fmtSigned(m.closing, 2), '≤ 0.10 m/s', m.closing <= 0.1);
+        if (m.surfDist < 300 && m.closing > 0.15) {
+          g.action = '接近速度偏快：掉头反推，或用 RCS 制动';
+          g.keys = [['I K J L', '掉头'], ['Shift', '反推'], ['S', '后退制动']];
+        } else {
+          g.action = '自由飞行接近小行星';
+          g.keys = [['W S A D', '平移'], ['R F', '升降'], ['Shift', '主发动机']];
+        }
         break;
-      case 'sampling':
-        if (this.mode === 'touch') h = this.sub === 'approach' ? '采样触手自动伸出中（已伸出 ' + fmt(this.tentExt, 2) + ' m）—— 保持悬停，触地后自动采集' : '接触窗口 ' + fmt(this.winT, 1) + ' / ' + T.window + ' s —— 毛刷旋转 + 高压气体激励中';
-        else if (this.mode === 'hover') {
-          h = '悬停保持 ' + fmt(this.holdT, 1) + ' / ' + H.hold + ' s · 位置误差 ' + fmt(this.posErr, 2) + ' m（上限 ' + H.posTol + ' m）';
-          // 离心漂移的方向提示：ve / vn 是相对正下方地表的东西 / 南北向速度；姿态匹配时机体 +Z = 东、+X = 北（屏幕右）
+      }
+      case 'survey': {
+        const pct = Math.round(clamp(this.scanT / P.scanTime, 0, 1) * 100);
+        g.status = '勘察阶段 · 绕飞选点';
+        g.goal = '用载荷扫描候选采样点，选定点位与采样模式';
+        cond('扫描采样点', this.site.scanned ? '已完成' : this.payload ? (this.scanInFov ? '扫描中 ' + pct + ' %' : '不在视场内') : '按 1 打开载荷', '', this.site.scanned);
+        cond('距采样点', fmt(m.siteDist, 1), '≤ ' + P.scanRange + ' m', m.siteDist <= P.scanRange);
+        cond('采样点在视场内', this.scanInFov ? '是' : '否', '', this.scanInFov);
+        if (this.site.scanned) {
+          g.action = '选定采样点与模式，进入下降阶段';
+          g.keys = [['B', '换采样点'], ['T', '换模式'], ['Enter', '进入下降']];
+        } else if (!this.payload) {
+          g.action = '打开多光谱相机，把机腹对准采样点';
+          g.keys = [['1', '多光谱'], ['2', '雷达'], ['3', '热谱']];
+        } else if (m.siteDist > P.scanRange) {
+          g.action = '飞近采样点（当前 ' + fmt(m.siteDist, 1) + ' m）';
+          g.keys = [['W S A D', '平移'], ['R F', '升降']];
+        } else if (!this.scanInFov) {
+          g.action = '把机腹（采样面）对准采样点';
+          g.keys = [['I K J L', '姿态'], ['B', '换采样点']];
+        } else {
+          g.action = '保持对准，扫描中…';
+          prog('扫描', pct + ' %', this.scanT, P.scanTime);
+        }
+        break;
+      }
+      case 'descent': {
+        const hT = this.hoverAltFor();
+        if (!this.cleared) {
+          g.status = '下降阶段 · 等待自转匹配';
+          g.goal = '在采样点上空 ' + S.hoverAltMin + '–' + S.hoverAltMax + ' m 完成自转匹配，取得下降许可';
+          cond('高度', fmt(m.siteAlt, 1), S.hoverAltMin + '–' + S.hoverAltMax + ' m', m.siteAlt >= S.hoverAltMin && m.siteAlt <= S.hoverAltMax);
+          cond('水平偏差', fmt(m.lateral, 2), '≤ ' + S.lateralTol + ' m', m.lateral <= S.lateralTol);
+          cond('角速度误差', fmt(m.omegaErr, 2), '≤ ' + S.omegaErrPct + ' %', m.omegaErr <= S.omegaErrPct);
+          cond('倾角', fmt(m.tilt, 1), '≤ ' + S.tiltTolDeg + '°', m.tilt <= S.tiltTolDeg);
+          cond('相对速度', fmt(m.relSpeed, 3), '≤ ' + S.relSpeedTol + ' m/s', m.relSpeed <= S.relSpeedTol);
+          if (m.siteAlt > S.hoverAltMax) {
+            g.action = '飞抵采样点上空 ' + S.hoverAlt + ' m';
+            g.keys = [['W S A D', '平移'], ['R F', '升降']];
+          } else if (m.siteAlt < S.hoverAltMin) {
+            g.action = '回到 ' + S.hoverAltMin + ' m 以上再匹配自转';
+            g.keys = [['R', '上升']];
+          } else if (!this.auto) {
+            g.action = '按 M 接通姿态匹配';
+            g.keys = [['M', '姿态匹配']];
+          } else {
+            g.action = '用 RCS 压低相对速度，修正水平偏差';
+            g.keys = [['W S A D', '平移'], ['R F', '升降']];
+          }
+          if (this.clearT > 0) prog('下降许可确认', fmt(this.clearT, 1) + ' / 1 s', this.clearT, 1);
+        } else {
+          const atAlt = m.hit && Math.abs(m.alt - hT) <= S.touchAltTol;
+          g.status = this.atTouch ? '下降阶段 · 已到达采样高度' : '下降阶段 · 垂直下降';
+          g.goal = '垂直下降到 ' + hT + ' m（±' + S.touchAltTol + ' m），然后按 E 开始' + MODE_NAMES[this.mode];
+          cond('高度', altNum, hT + ' ±' + S.touchAltTol + ' m', atAlt);
+          cond('下降率', fmtSigned(m.vz, 3), '≤ ' + S.descentRateMax + ' m/s', m.vz <= S.descentRateMax);
+          cond('水平偏差', fmt(m.lateral, 2), '≤ 1 m', lateralOk);
+          if (this.atTouch) { g.action = '按 E 开始' + MODE_NAMES[this.mode]; g.keys = [['E', '开始采样']]; }
+          else { g.action = '按住 F 垂直下降，接近 ' + hT + ' m 时按 R 制动'; g.keys = [['F', '下降'], ['R', '制动']]; }
+        }
+        break;
+      }
+      case 'sampling': {
+        g.status = '采样阶段 · ' + MODE_NAMES[this.mode];
+        if (this.mode === 'touch') {
+          if (this.sub === 'approach') {
+            g.status += ' · 采样触手伸出中';
+            g.goal = '保持悬停，采样触手触地后自动采集';
+            cond('高度', altNum, T.hoverAlt + ' m 附近', m.hit && Math.abs(m.alt - T.hoverAlt) <= 1.5);
+            cond('水平偏差', fmt(m.lateral, 2), '≤ 1 m', lateralOk);
+            g.action = '保持悬停，采样触手自动伸出';
+            g.keys = [['W S A D', '平移'], ['R F', '升降']];
+            if (m.hit) prog('触手伸出', '已伸出 ' + fmt(this.tentExt, 2) + ' m', this.tentExt, Math.max(this.tentExt, m.alt));
+          } else {
+            const gap = m.hit ? m.alt - this.tentExt : 1e3;
+            g.status += ' · 接触窗口';
+            g.goal = '保持悬停 ' + T.window + ' s：毛刷旋转 + 高压气体激励';
+            cond('采样头离地', m.hit ? fmt(Math.max(0, gap), 2) : '无回波', '≤ 0.3 m', gap <= 0.3);
+            cond('水平偏差', fmt(m.lateral, 2), '≤ 1 m', lateralOk);
+            g.action = '保持悬停，不要移动';
+            prog('接触窗口', fmt(this.winT, 1) + ' / ' + T.window + ' s · 已收集 ' + fmt(this.sampleMass, 0) + ' g', this.winT, T.window);
+          }
+        } else if (this.mode === 'hover') {
+          g.status += ' · ' + ({ hold: '稳住位置', insert: '机械臂下探', collect: '采集中', retract: '机械臂收回' }[this.sub] || '');
+          g.goal = '保持悬停 ' + H.hold + ' s，位置误差 ≤ ' + H.posTol + ' m';
+          cond('位置误差', fmt(this.posErr, 2), '≤ ' + H.posTol + ' m', this.posErr <= H.posTol);
+          cond('水平偏差', fmt(m.lateral, 2), '≤ 1 m', lateralOk);
+          // 离心漂移的方向提示：vz 正 = 下降 → R 顶起；ve / vn 是相对正下方地表的东西 / 南北向速度
           const k = [];
-          if (m.vz > 0.002) k.push('R'); else if (m.vz < -0.002) k.push('F');       // vz 正 = 下降 → R 顶起；vz 负 = 被甩离 → F 压回
+          if (m.vz > 0.002) k.push('R'); else if (m.vz < -0.002) k.push('F');
           if (m.ve > 0.002) k.push('S'); else if (m.ve < -0.002) k.push('W');
           if (m.vn > 0.002) k.push('D'); else if (m.vn < -0.002) k.push('A');
-          if (k.length) h += ' —— 正在漂移，点按 ' + k.join(' / ') + ' 抵消';
+          if (k.length) { g.action = '正在漂移'; g.keys = [[k.join(' '), '点按抵消漂移']]; }
+          else g.action = '保持位置，不要移动';
+          prog('悬停保持', fmt(this.holdT, 1) + ' / ' + H.hold + ' s · 已收集 ' + fmt(this.sampleMass, 0) + ' g', this.holdT, H.hold);
+        } else {
+          g.status += ' · ' + ({
+            legs: '展开缓冲腿', descend: '着陆下降', settle: '接触稳定中', press: '喷气下压', drill: '锚固机构扎入中', collect: '多点采样', release: '放样',
+          }[this.sub] || '');
+          switch (this.sub) {
+            case 'legs':
+              g.goal = '缓冲腿展开后按 F 缓慢下降，直到接触表面';
+              g.action = '缓冲腿展开中…';
+              prog('缓冲腿展开', Math.round(this.legsT * 100) + ' %', this.legsT, 1);
+              break;
+            case 'descend':
+              g.goal = '缓冲腿接触表面，接触速度 ≤ ' + A.contactSpeedMax + ' m/s';
+              cond('下降率', fmtSigned(m.vz, 3), '≤ ' + A.contactSpeedMax + ' m/s', m.vz <= A.contactSpeedMax);
+              cond('水平偏差', fmt(m.lateral, 2), '≤ 1 m', lateralOk);
+              g.action = '按住 F 缓慢下降，直到缓冲腿触地';
+              g.keys = [['F', '下降']];
+              break;
+            case 'settle':
+              g.goal = '等待缓冲腿稳定';
+              g.action = '接触稳定中…';
+              prog('接触稳定', fmt(this.subT, 1) + ' / ' + A.settleTime + ' s', this.subT, A.settleTime);
+              break;
+            case 'press':
+              g.goal = '预压 ' + A.pressMin + '–' + A.pressMax + ' s 后启动锚固';
+              if (!this.pressOn) { g.action = '按 E 开启 ' + PR.pressThrust + ' N 喷气下压'; g.keys = [['E', '开下压']]; }
+              else if (this.pressT < A.pressMin) {
+                g.action = '预压中，满 ' + A.pressMin + ' s 后再按 E';
+                prog('预压', fmt(this.pressT, 1) + ' s（需 ' + A.pressMin + '–' + A.pressMax + ' s）', this.pressT, A.pressMax);
+              } else {
+                g.action = '按 E 启动锚固';
+                g.keys = [['E', '启动锚固']];
+                prog('预压', fmt(this.pressT, 1) + ' s（上限 ' + A.pressMax + ' s）', this.pressT, A.pressMax, this.pressT > A.pressMax - 2);
+              }
+              break;
+            case 'drill':
+              g.goal = '锚固钻压 ' + PR.anchorDrill + ' N 扎入表层';
+              g.action = '锚固机构扎入中…';
+              prog('锚固', fmt(this.subT, 1) + ' / 2.5 s', this.subT, 2.5);
+              break;
+            case 'collect':
+              g.goal = '逐点下探，采集表层样品';
+              g.action = '多点采样中…';
+              prog('多点采样', this.point + ' / ' + A.points + ' 点 · 已收集 ' + fmt(this.sampleMass, 0) + ' g', this.subT, A.points * A.pointTime);
+              break;
+            case 'release':
+              g.goal = '释放前下压推力必须归零，否则会被弹射';
+              if (this.pressOn) {
+                g.action = '立即按 E 关闭下压推力！';
+                g.keys = [['E', '关闭下压']];
+                prog('放样倒计时', fmt(Math.max(0, 3 - this.subT), 1) + ' s', 3 - this.subT, 3, true);
+              } else {
+                g.action = '推力已归零，锚固机构释放中…';
+                prog('释放', fmt(this.subT, 1) + ' / 3 s', this.subT, 3);
+              }
+              break;
+          }
         }
-        else h = {
-          legs: '缓冲腿展开中…', descend: '按住 F 缓慢下降，缓冲腿接触表面（接触速度 ≤ ' + A.contactSpeedMax + ' m/s）', settle: '接触稳定中…',
-          press: this.pressOn ? '预压 ' + fmt(this.pressT, 1) + ' s（' + A.pressMin + '–' + A.pressMax + ' s）—— 满 ' + A.pressMin + ' s 后按 E 启动锚固' : '按 E 开启 20 N 喷气下压',
-          drill: '锚固钻压 5 N：锚固机构扎入中…', collect: '多点采样 ' + this.point + ' / ' + A.points + ' · 已收集 ' + fmt(this.sampleMass, 0) + ' g',
-          release: this.pressOn ? '放样倒计时 ' + fmt(3 - this.subT, 1) + ' s —— 立即按 E 关闭下压推力！' : '推力已归零，锚固机构释放中…',
-        }[this.sub] || '';
         break;
-      case 'ascent': h = this.checklist[0].state === 'ok' ? '按 E 启动返回程序（返回舱分离）' : '按住 R 拉起，飞离表面至 ' + S.ascentAlt + ' m'; break;
-      case 'return': h = '返回舱分离 · 再入地球大气'; break;
-      default: h = '';
+      }
+      case 'ascent': {
+        const done = !!(this.checklist[0] && this.checklist[0].state === 'ok');
+        const dist = Math.max(m.surfDist, m.hit ? m.alt : 0);
+        g.status = done ? '复飞 · 等待返回' : '复飞 · 拉起';
+        g.goal = '飞离表面至 ' + S.ascentAlt + ' m，然后启动返回程序';
+        cond('距表面', fmt(dist, 1), '≥ ' + S.ascentAlt + ' m', done);
+        if (done) { g.action = '按 E 启动返回程序（返回舱分离）'; g.keys = [['E', '启动返回']]; }
+        else { g.action = '按住 R 拉起，飞离表面'; g.keys = [['R', '拉起']]; prog('飞离', fmt(dist, 1) + ' / ' + S.ascentAlt + ' m', dist, S.ascentAlt); }
+        break;
+      }
+      case 'return': g.status = '返回程序 · 返回舱分离'; g.goal = '样品容器已封装，再入地球大气'; g.action = '返回舱分离 · 再入地球大气'; break;
+      case 'done': g.status = '任务完成'; g.goal = '样品已封装进返回舱'; break;
+      case 'failed': g.status = '任务失败'; g.goal = this.failReason || ''; break;
     }
-    this.hint = h;
+    this.guide = g;
+    this.hint = g.action;
   }
 }

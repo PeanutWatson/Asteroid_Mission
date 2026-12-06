@@ -6,7 +6,7 @@ import { clamp } from './util.js';
 const BIND = {
   KeyV: 'view', KeyM: 'auto', KeyT: 'mode', KeyE: 'exec', KeyB: 'site', KeyN: 'light', KeyG: 'ion',   // L 留给右偏航，工作灯改用 N
   KeyZ: 'throttleUp', KeyX: 'throttleDown', Digit1: 'p1', Digit2: 'p2', Digit3: 'p3', Numpad1: 'p1', Numpad2: 'p2', Numpad3: 'p3',
-  Enter: 'enter', NumpadEnter: 'enter', KeyP: 'pause', KeyH: 'help', Escape: 'pause', KeyC: 'camReset',
+  Enter: 'enter', NumpadEnter: 'enter', KeyP: 'pause', KeyH: 'help', Escape: 'pause', KeyC: 'camReset', Tab: 'detail',
   KeyQ: 'autopilot', BracketLeft: 'speedDown', BracketRight: 'speedUp',          // Q 自动驾驶；[ ] 时间加速档位
 };
 // 「飞行键」：按住任意一个即视为玩家要手动接管（自动驾驶据此断开）

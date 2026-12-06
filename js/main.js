@@ -31,6 +31,11 @@ const _ro = { nx: 0, ny: 0, nz: 0, face: -1 };
 const ZERO_CMD = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, main: 0, ion: false, press: false, drill: false, gas: false };
 const params = new URLSearchParams(location.search);
 const C = CONFIG.camera;
+const VIEW_SHIFT = 0.13;                                    // 第三人称下画面整体下移的比例（给顶部中央的引导卡让出位置）
+const VIEW_SHIFT_MIN_PX = 120;                              // 字号有 11px 下限，小窗口里引导卡占屏比更高，按比例下移不够时取这个像素下限
+function viewShift() {                                      // 上限 22%：窗口过矮时别把探测器挤出画面
+  return Math.min(0.22, Math.max(VIEW_SHIFT, VIEW_SHIFT_MIN_PX / window.innerHeight));
+}
 
 // ── 渲染器 ──
 const canvas = document.getElementById('gl');
@@ -148,7 +153,7 @@ function applyQuality(q) {
 window.addEventListener('resize', resize);
 
 // ── 相机：第三人称（带阻尼追尾）/ 第一人称 / 导航相机，切换时 0.4 s 平滑过渡 ──
-const rig = { view: 0, blend: 1, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: C.fovThird, fromPos: new THREE.Vector3(), fromQ: new THREE.Quaternion(), fromFov: C.fovThird, recoil: new THREE.Vector3(), init: false };
+const rig = { view: 0, blend: 1, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: C.fovThird, fromPos: new THREE.Vector3(), fromQ: new THREE.Quaternion(), fromFov: C.fovThird, recoil: new THREE.Vector3(), init: false, shift: 0 };
 input.orbit.pitch = 0;                                         // 玩家拖动的俯仰偏移（叠加在自适应俯角上）
 function viewPose(view, outPos, outQ) {
   const b = phys.body, o = input.orbit, alt = mission.m.surfDist;
@@ -229,6 +234,13 @@ function updateCamera(dt) {
     const amp = c.main * 0.03 + (any ? 0.006 : 0);
     if (amp > 0) camera.position.add(_off.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(amp * 2));
   }
+  // 第三人称：把投影窗口整体下移（只偏移成像窗口，不改相机位姿与取景逻辑）——
+  // 顶部中央被引导卡占着，不下移的话 30–60 m 高度时探测器正好落在引导卡后面。
+  // 导航相机不能偏（十字准星 = 激光测距点），第一人称也不偏；切换视角时随过渡渐变。
+  const want = rig.view === 0 ? viewShift() : 0;
+  rig.shift = rig.blend >= 1 ? want : lerp(rig.shift, want, smoothstep(0, 1, rig.blend));
+  if (rig.shift > 1e-4) camera.setViewOffset(window.innerWidth, window.innerHeight, 0, -Math.round(window.innerHeight * rig.shift), window.innerWidth, window.innerHeight);
+  else if (camera.view) camera.clearViewOffset();
   camera.updateProjectionMatrix();
 }
 // ── 采样点标签：3D 标记的屏幕投影；被小行星本体挡住时不显示 ──
@@ -319,6 +331,7 @@ function frame(now) {
   if (input.take('speedUp')) setSpeed(speedIdx + 1);
   if (input.take('speedDown')) setSpeed(speedIdx - 1);
   if (input.take('help')) toggleHelp();
+  if (input.take('detail')) hud.toggleFull();                             // Tab：简洁 / 完整视图
 
   if (state === 'play' || state === 'ending' || (state === 'over' && mission.phase === 'failed')) {
     mission.step(dt, input);
@@ -338,12 +351,13 @@ function frame(now) {
   }
   const cine = state === 'ending' || (state === 'over' && mission.phase === 'done');
   if (cine) {
+    if (camera.view) camera.clearViewOffset();                             // 结局演出自己运镜，不带第三人称的下移
     if (state === 'ending' && ending.update(dt)) { state = 'over'; mission.finish(); hud.showEnd(mission); }
   } else { autoCamera(dt); updateCamera(dt); applyViewClass(); updateSiteLabel(); }
   sky.position.copy(camera.position);
   const c = mission.cmd;
   audio.update(dt, { main: c.main, ion: c.ion || state === 'ending', rcs: [c.tx, c.ty, c.tz, c.rx, c.ry, c.rz], press: c.press, gas: c.gas, drill: c.drill });
-  hud.update(mission, dt, { fps, fov: camera.fov, viewH: window.innerHeight });
+  hud.update(mission, dt, { fps, fov: camera.fov, viewH: window.innerHeight, auto: autopilot.engaged, autoInfo: autopilot.info });
   // 阴影贴图隔帧更新：小行星自转很慢（60 fps 下每帧约 0.0005 rad），阴影滞后一帧的位移不到 2 cm，肉眼不可见，
   // 但阴影通道（33 万三角形写入 4096² 贴图）的开销省掉一半，帧率更稳。
   if ((frameNo++ & 1) === 0) renderer.shadowMap.needsUpdate = true;
@@ -358,17 +372,17 @@ on('btnStart', () => start(false)); on('btnQuick', () => start(true)); on('btnQu
 on('btnRestart', () => start(false)); on('btnRestart2', () => start(false));
 on('btnResume', () => setPaused(false)); on('btnPause', () => setPaused(state === 'play'));
 on('btnHelpClose', () => toggleHelp(false));
-on('btnSilence', () => { audio.setTrueSilence(!audio.trueSilence); hud.set('btnSilence', '真实静音：' + (audio.trueSilence ? '开' : '关')); });
+on('btnSilence', () => { audio.setTrueSilence(!audio.trueSilence); hud.set('btnSilence', '静音：' + (audio.trueSilence ? '开' : '关')); });
 on('btnQuality', () => applyQuality({ high: 'mid', mid: 'low', low: 'high' }[quality]));
-on('btnAuto', () => toggleAuto()); on('apChip', () => toggleAuto());
-on('btnSpeed', () => setSpeed(speedIdx + 1)); on('speedChip', () => setSpeed(speedIdx + 1));
+on('apChip', () => toggleAuto());
+on('speedChip', () => setSpeed(speedIdx + 1));
 on('btnDemo', () => startDemo()); on('btnDemo2', () => startDemo()); on('btnDemo3', () => startDemo());
 // 顶栏 / 采样点面板里的文字也能点：等价于按 T / B
 const pressKey = (a) => { if (state === 'play') input.pressed.add(a); };
 on('modeChip', () => pressKey('mode')); on('sName', () => pressKey('site')); on('siteId', () => pressKey('site'));
 input.onGesture = () => audio.unlock();
 
-// ── 时间加速档位（[ / ] 或顶栏 / 右下按钮）：改的是整体时间压缩 CONFIG.time.compression ──
+// ── 时间加速档位（[ / ] 或顶栏）：改的是整体时间压缩 CONFIG.time.compression ──
 const SPEEDS = CONFIG.time.speeds;
 let speedIdx = 0, speedShown = '';
 function setSpeed(i) {
@@ -381,11 +395,11 @@ function applySpeed(force) {
   const want = SPEEDS[speedIdx], eff = Math.min(want, autopilot.engaged ? autopilot.speedCap : 99);
   if (CONFIG.time.compression !== eff) CONFIG.time.compression = eff;
   const txt = '时间 ×' + eff + (eff < want ? '（近地限速）' : '');
-  if (force || txt !== speedShown) { speedShown = txt; hud.set('speedChip', txt); hud.set('btnSpeed', txt + ' [ ]'); }
+  if (force || txt !== speedShown) { speedShown = txt; hud.set('speedChip', txt); }
 }
 function refreshAutoUi() {
   const on = autopilot.engaged, txt = '自动驾驶：' + (on ? '开 · ' + (autopilot.info || '待命') : '关');
-  hud.set('apChip', txt); hud.set('btnAuto', '自动驾驶：' + (on ? '开' : '关') + ' Q');
+  hud.set('apChip', txt);
   hud.el.apChip.classList.toggle('on', on);
 }
 function toggleAuto() {

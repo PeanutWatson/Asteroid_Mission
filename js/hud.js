@@ -1,8 +1,8 @@
-// HUD 与仪表：航天任务控制台风格（等宽字体、青色描边、半透明深色底），全部为 DOM + 少量 2D 画布。
+// HUD 与仪表：航天任务控制台风格（中性白主色、青色只给当前激活项、1px 发丝线面板），全部为 DOM + 少量 2D 画布。
 // 文本类读数 12 Hz 刷新（只在字符串变化时写 DOM），姿态球每帧重绘。
 import { CONFIG } from './config.js';
 import { clamp, lerp, fmt, fmtSigned, fmtTime, DEG } from './util.js';
-import { MODE_NAMES, PHASE_NAMES } from './mission.js';
+import { MODE_NAMES } from './mission.js';
 
 const KEYS = [
   ['W / S', '前进 / 后退（平移推力）'], ['A / D', '左移 / 右移（平移推力）'],
@@ -16,14 +16,18 @@ const KEYS = [
   ['1 / 2 / 3', '多光谱相机 / 探测雷达 / 热辐射谱仪'], ['N', '工作灯 开 / 关'],
   ['Enter', '进入下降阶段'], ['P / Esc', '暂停'],
   ['Q', '自动驾驶 接通 / 断开（按住任意飞行键即接管）'], ['[ / ]', '时间加速 8× / 16× / 32×'],
-  ['H', '控制说明'], ['鼠标右键拖动', '环绕观察探测器'],
+  ['Tab', '简洁 / 完整视图（展开 / 收起左右数据栏）'], ['H', '控制说明'], ['鼠标右键拖动', '环绕观察探测器'],
   ['滚轮', '缩放'], ['方向键', '与 I K J L 等效（姿态）'],
 ];
-const IDS = ['phase', 'phaseStep', 'modeChip', 'worldFirst', 'met', 'fAlt', 'fVz', 'fVe', 'fVn', 'fV', 'fW', 'fTilt', 'fDist', 'fCent', 'fTemp',
-  'siteId', 'sName', 'sOff', 'sStr', 'sSlope', 'sRho', 'sAtt', 'sMass', 'bChem', 'tChem', 'bIon', 'tIon', 'bThr', 'tThr', 'sIon', 'sAuto', 'sLight', 'rcs',
-  'p1', 'p2', 'p3', 'plLabel', 'plScan', 'plCap', 'plCanvas', 'ball', 'warnings', 'clTitle', 'clProg', 'clItems', 'clPrompt', 'logItems', 'fps',
+const STEP_ORDER = ['cruise', 'survey', 'descent', 'sampling', 'ascent', 'return'];
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const IDS = ['modeChip', 'worldFirst', 'met', 'fAlt', 'fVz', 'fVe', 'fVn', 'fV', 'fW', 'fTilt', 'fDist', 'fCent', 'fTemp',
+  'siteId', 'sName', 'sLat', 'sAlt', 'sStr', 'sSlope', 'sRho', 'sAtt', 'sMass', 'bChem', 'tChem', 'bIon', 'tIon', 'bThr', 'tThr', 'sIon', 'sAuto', 'sLight', 'rcs',
+  'p1', 'p2', 'p3', 'plLabel', 'plScan', 'plCap', 'plCanvas', 'ball', 'fps',
+  'steps', 'center', 'gStatus', 'gGoal', 'gCondsRow', 'gConds', 'gAction', 'gKeys', 'gProg', 'gProgText', 'gProgBar', 'gWarn',
+  'reads', 'event', 'eventLine', 'eventText', 'logItems', 'detail', 'gripL', 'gripR', 'guide',
   'siteLabel', 'toast', 'instName', 'instInfo', 'instScale', 'instL0', 'instL1', 'instBar', 'navTc', 'navFt', 'noise', 'start', 'help', 'pause', 'end', 'endBody', 'fade', 'boot',
-  'btnSilence', 'btnQuality', 'speedChip', 'apChip', 'btnSpeed', 'btnAuto'];
+  'btnSilence', 'btnQuality', 'speedChip', 'apChip'];
 
 export class Hud {
   constructor() {
@@ -32,10 +36,17 @@ export class Hud {
     this.root = document.getElementById('hud');
     this.tc = new Map(); this.cc = new Map();
     this.logs = []; this.acc = 1; this.tick = 0; this.view = 'third';
-    this.clSig = ''; this.warnSig = ''; this.toastT = 0; this.lastPhase = '';
+    this.stepSig = ''; this.toastT = 0;
+    this.open = { l: false, r: false }; this.autoR = false; this.payload = false; this.rootSig = ''; this.guideB = '';
     this.ballCtx = this.el.ball.getContext('2d');
     this.plCtx = this.el.plCanvas.getContext('2d');
     this.rcsEls = Array.from(this.el.rcs.children);
+    this.stepEls = Array.from(this.el.steps.children);
+    this.el.event.addEventListener('click', () => this.el.event.classList.toggle('open'));   // 点击展开 / 收起事件记录
+    // 左右抽屉：点侧边把手单开一侧；点底栏「Tab 详情」或按 Tab 两边一起开 / 收
+    this.el.gripL.addEventListener('click', () => this.toggleSide('l'));
+    this.el.gripR.addEventListener('click', () => this.toggleSide('r'));
+    this.el.detail.addEventListener('click', () => this.toggleFull());
     const html = KEYS.map((k) => '<div><b>' + k[0] + '</b><span>' + k[1] + '</span></div>').join('');
     document.getElementById('keyTable').innerHTML = html;
     document.getElementById('keyTable2').innerHTML = html;
@@ -56,17 +67,39 @@ export class Hud {
     if (this.tc.get(id) !== text) { this.tc.set(id, text); e.textContent = text; }
     if (cls !== undefined && this.cc.get(id) !== cls) { this.cc.set(id, cls); e.className = cls; }
   }
+  html(id, html) { if (this.tc.get(id) !== html) { this.tc.set(id, html); this.el[id].innerHTML = html; } }
+  cls(id, cls) { if (this.cc.get(id) !== cls) { this.cc.set(id, cls); this.el[id].className = cls; } }
   setView(view, payload) {
     this.view = view;
-    // 保留 cine（结局演出时隐藏除字幕外的全部 HUD）—— 直接重写 className 会把它冲掉
-    this.root.className = 'view-' + view + (payload ? ' payload' : '') + (this.root.classList.contains('cine') ? ' cine' : '');
+    if (payload !== this.payload) {
+      // 载荷按需出现：打开载荷时自动滑出右栏；关掉后，若右栏是自动滑出的就收回去（玩家手动开的不动）
+      this.payload = payload;
+      if (payload && !this.open.r) { this.open.r = true; this.autoR = true; }
+      else if (!payload && this.autoR) { this.open.r = false; this.autoR = false; }
+    }
+    this.syncRoot();
+  }
+  toggleSide(side) { this.open[side] = !this.open[side]; if (side === 'r') this.autoR = false; this.syncRoot(); }
+  toggleFull() { const on = !(this.open.l && this.open.r); this.open.l = this.open.r = on; this.autoR = false; this.syncRoot(); }
+  // 根节点 class：视角 + 载荷 + 结局字幕（cine，结局演出时隐藏除字幕外的全部 HUD）+ 两侧抽屉。
+  // 只在签名变化时写 DOM；cine 由 main.js 直接增删，这里每次都按 DOM 实际状态重新计算，不会把它冲掉。
+  syncRoot() {
+    const cine = this.root.classList.contains('cine');
+    const sig = this.view + (this.payload ? '|p' : '') + (cine ? '|c' : '') + (this.open.l ? '|l' : '') + (this.open.r ? '|r' : '');
+    if (sig === this.rootSig) return;
+    this.rootSig = sig;
+    this.root.className = 'view-' + this.view + (this.payload ? ' payload' : '') + (cine ? ' cine' : '') + (this.open.l ? ' side-l' : '') + (this.open.r ? ' side-r' : '');
+    this.html('detail', '<kbd>Tab</kbd>' + (this.open.l && this.open.r ? '收起' : '详情'));
   }
 
-  // 事件日志（保留最近 7 条）
+  // 事件记录（保留最近 7 条）：底栏只显示最新一条，点击展开全部
   log(text, kind = 'info') {
     this.logs.push({ text, kind });
     if (this.logs.length > 7) this.logs.shift();
-    this.el.logItems.innerHTML = this.logs.map((l) => '<div class="k-' + l.kind + '">' + l.text + '</div>').join('');
+    const last = this.logs[this.logs.length - 1];
+    this.el.logItems.innerHTML = this.logs.map((l) => '<div class="k-' + l.kind + '">' + esc(l.text) + '</div>').join('');
+    this.el.eventLine.className = 'k-' + last.kind;
+    this.set('eventText', last.text);
   }
   toast(title, text) {
     this.el.toast.innerHTML = '<small>' + title + '</small>' + text;
@@ -124,8 +157,7 @@ export class Hud {
     const near = ms.phase === 'descent' || ms.phase === 'sampling';
 
     // 顶栏
-    this.set('phase', PHASE_NAMES[ms.phase] || '');
-    this.set('phaseStep', '检查单 ' + ms.checklist.filter((i) => i.state === 'ok').length + ' / ' + ms.checklist.length);
+    this.renderSteps(ms);
     this.set('modeChip', MODE_NAMES[ms.mode]);
     e.worldFirst.classList.toggle('hidden', ms.mode !== 'anchor');
     this.set('met', fmtTime(ms.t0));
@@ -146,7 +178,8 @@ export class Hud {
     // 采样点
     this.set('siteId', S.id);
     this.set('sName', S.name);
-    this.set('sOff', fmt(m.lateral, 2) + ' m / ' + fmtSigned(m.siteAlt, 2) + ' m');
+    this.set('sLat', fmt(m.lateral, 2) + ' m');
+    this.set('sAlt', fmtSigned(m.siteAlt, 2) + ' m');      // 拆成两行：并排写会超出面板右边缘
     this.set('sStr', S.scanned ? Math.round(S.strengthKPa) + ' kPa · ' + S.clsText() : '未扫描', 'v' + (!S.scanned ? ' warn' : S.cls === 'good' ? ' ok' : ' bad'));
     this.set('sSlope', (S.scanned ? fmt(S.slopeDeg, 1) + '°' : '—') + ' / ' + (m.siteLit ? '受光' : '阴影'));
     this.set('sRho', fmt(S.rho, 2) + ' m');
@@ -198,26 +231,70 @@ export class Hud {
       this.set('navFt', 'ALT ' + (m.hit ? fmt(m.alt, 2) + ' m' : '—— m') + ' · 帧 ' + String(Math.floor(ms.realTime * 12)).padStart(5, '0'));
     }
 
-    // 告警
-    const ws = ms.warnings, wsig = ws.join('|');
-    if (wsig !== this.warnSig) {
-      this.warnSig = wsig;
-      e.warnings.innerHTML = ws.map((w) => '<div class="warnchip' + (/过大|超差|超限|耗尽|无回波|未获|飞离/.test(w) ? ' bad' : '') + '">' + w + '</div>').join('');
+    // 中央引导卡 + 底部关键读数
+    this.renderGuide(ms, info);
+    // 载荷取景框（#inst）要落在引导卡下方：把引导卡底边写进 CSS 变量，#inst 用它做 top
+    const gbs = this.el.guide.getBoundingClientRect().bottom > 0 ? this.el.guide.getBoundingClientRect().bottom.toFixed(1) + 'px' : '';
+    if (gbs !== this.guideB) { this.guideB = gbs; if (gbs) this.root.style.setProperty('--guide-b', gbs); else this.root.style.removeProperty('--guide-b'); }
+    this.renderReads(ms);
+  }
+
+  // 顶栏阶段进度条：已完成的阶段标绿，当前阶段高亮，失败时标红
+  renderSteps(ms) {
+    const cur = ms.phase === 'failed' ? ms.failPhase : ms.phase, idx = STEP_ORDER.indexOf(cur), sig = cur + '|' + ms.phase;
+    if (sig === this.stepSig) return;
+    this.stepSig = sig;
+    this.stepEls.forEach((li, i) => {
+      li.className = ms.phase === 'done' || i < idx ? 'done' : i === idx ? (ms.phase === 'failed' ? 'fail' : 'on') : '';
+    });
+  }
+
+  // 中央引导卡：正在做 / 要做到（条件灯）/ 现在按（按键）/ 进度 / 告警。
+  // 数据全部来自 mission.guide（mission.js 每 0.15 s 更新一次），这里只负责渲染，不做逻辑判断。
+  renderGuide(ms, info) {
+    const g = ms.guide;
+    if (!g || !g.status) { this.cls('center', 'empty'); return; }
+    this.cls('center', '');
+    this.set('gStatus', g.status);
+    this.set('gGoal', g.goal);
+    this.cls('gCondsRow', g.conds.length ? 'gline' : 'gline hidden');
+    this.html('gConds', g.conds.map((c) => '<span class="cond' + (c.ok ? ' ok' : '') + '"><i></i>' + esc(c.label) + '<b>' + esc(c.value) + '</b>' + (c.limit ? '<em>/ ' + esc(c.limit) + '</em>' : '') + '</span>').join(''));
+    // 自动驾驶接通时，「现在按」改成它正在做什么（自动驾驶的状态在 main.js 里，不在任务状态机里）
+    let action = g.action, keys = g.keys;
+    if (info.auto) { action = '自动驾驶 · ' + (info.autoInfo || '待命'); keys = [['任意飞行键', '接管']]; }
+    this.set('gAction', action);
+    this.html('gKeys', keys.map((k) => '<span class="key"><kbd>' + esc(k[0]) + '</kbd>' + esc(k[1]) + '</span>').join(''));
+    const p = g.progress;
+    this.cls('gProg', p ? (p.urgent ? 'gprog on urgent' : 'gprog on') : 'gprog');
+    if (p) { this.set('gProgText', p.label + '  ' + p.text); this.bar('gProgBar', p.max > 0 ? p.t / p.max : 0); }
+    // 告警不再单独占一块闪烁的面板，并入引导卡的一行（最多两条）
+    const ws = ms.warnings, w = ws.length ? ws.slice(0, 2).join(' · ') : '';
+    this.set('gWarn', w);
+    this.cls('gWarn', w ? (/过大|超差|超限|耗尽|无回波|未获|飞离/.test(ws[0]) ? 'on bad' : 'on') : '');
+  }
+
+  // 底部关键读数：只显示当前阶段最关键的 3–5 个数（完整读数仍在左右面板里）
+  renderReads(ms) {
+    const m = ms.m, b = ms.body, P = CONFIG.propulsion, S = CONFIG.sampling, ph = ms.phase;
+    const fuel = b.fuel.chem, low = fuel < P.propellant.chemical * P.lowWarn;
+    const r = [];
+    const add = (k, v, cls) => r.push({ k, v, cls: cls || '' });
+    const alt = () => add('高度', m.hit ? fmt(m.alt, 2) + ' m' : '—— m', m.hit ? '' : 'warn');
+    const fuelR = () => add('化学推进剂', fmt(fuel, 1) + ' kg', fuel <= 0 ? 'bad' : low ? 'warn' : '');
+    if (ph === 'cruise') {
+      add('距表面', fmt(m.surfDist, 1) + ' m'); add('接近速度', fmtSigned(m.closing, 2) + ' m/s'); add('相对速度', fmt(m.relSpeed, 2) + ' m/s'); fuelR();
+    } else if (ph === 'survey') {
+      add('距表面', fmt(m.surfDist, 1) + ' m'); add('距采样点', fmt(m.siteDist, 1) + ' m'); add('相对速度', fmt(m.relSpeed, 2) + ' m/s'); fuelR();
+    } else if (ph === 'descent') {
+      alt(); add('下降率', fmtSigned(m.vz, 3) + ' m/s'); add('水平偏差', fmt(m.lateral, 2) + ' m'); add('相对速度', fmt(m.relSpeed, 3) + ' m/s'); fuelR();
+    } else if (ph === 'sampling') {
+      alt(); add('下降率', fmtSigned(m.vz, 3) + ' m/s'); add('水平偏差', fmt(m.lateral, 2) + ' m'); add('样品', fmt(ms.sampleMass, 0) + ' / ' + S.goalMass + ' g'); fuelR();
+    } else if (ph === 'ascent') {
+      alt(); add('距表面', fmt(m.surfDist, 1) + ' m'); add('上升率', fmtSigned(-m.vz, 3) + ' m/s'); fuelR();
+    } else {
+      add('任务耗时', fmtTime(ms.t0)); add('样品', fmt(ms.sampleMass, 0) + ' / ' + S.goalMass + ' g'); fuelR();
     }
-    // 检查单
-    const sig = ms.phase + '|' + ms.checklist.map((i) => i.state[0]).join('');
-    if (sig !== this.clSig) {
-      this.clSig = sig;
-      let first = true;
-      e.clItems.innerHTML = ms.checklist.map((i) => {
-        const act = i.state === 'todo' && first;
-        if (act) first = false;
-        const bx = i.state === 'ok' ? '☑' : i.state === 'fail' ? '☒' : act ? '▶' : '☐';
-        return '<div class="st-' + i.state + (act ? ' active' : '') + '"><span class="bx">' + bx + '</span><span>' + i.text + '</span></div>';
-      }).join('');
-    }
-    this.set('clTitle', (PHASE_NAMES[ms.phase] || '') + '检查单');
-    this.set('clPrompt', ms.hint || '');
+    this.html('reads', r.map((x) => '<div class="read ' + x.cls + '"><small>' + x.k + '</small><b>' + x.v + '</b></div>').join(''));
   }
 
   // 姿态指示球：从机体 +Y（采样轴）上方俯视的球；亮点 = 表面法向在机体坐标系里的方向，纬线 = 等倾角圈（90° 即当地地平）
@@ -225,9 +302,9 @@ export class Hud {
     const c = this.ballCtx, W = 192, R = 84, cx = W / 2, cy = W / 2;
     c.clearRect(0, 0, W, W);
     const g = c.createRadialGradient(cx - 24, cy - 28, 8, cx, cy, R);
-    g.addColorStop(0, '#0f4054'); g.addColorStop(1, '#03121a');
+    g.addColorStop(0, '#1b2329'); g.addColorStop(1, '#06090c');
     c.fillStyle = g; c.beginPath(); c.arc(cx, cy, R, 0, 6.2832); c.fill();
-    c.strokeStyle = 'rgba(79,227,255,0.75)'; c.lineWidth = 1.5; c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 1.5; c.stroke();
     // 屏幕映射：右 = 机体 −X，上 = 机体 +Z，近半球 = +Y
     const X = (v) => cx - v.x * R, Y = (v) => cy - v.z * R;
     let ux, uy, uz;
@@ -241,12 +318,12 @@ export class Hud {
         const x = n.x * ca + ux * cp + vx * sp, y = n.y * ca + uy * cp + vy * sp, z = n.z * ca + uz * cp + vz * sp;
         if (y >= -0.02) { if (pen) c.lineTo(cx - x * R, cy - z * R); else { c.moveTo(cx - x * R, cy - z * R); pen = true; } } else pen = false;
       }
-      c.strokeStyle = a === 90 ? 'rgba(255,255,255,0.9)' : 'rgba(79,227,255,0.38)'; c.lineWidth = a === 90 ? 2 : 1; c.stroke();
+      c.strokeStyle = a === 90 ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.2)'; c.lineWidth = a === 90 ? 2 : 1; c.stroke();
     }
     const nx = X(n), ny = Y(n);
-    c.strokeStyle = 'rgba(77,255,181,0.95)'; c.lineWidth = 1.5; c.beginPath(); c.arc(nx, ny, R * Math.sin(CONFIG.sampling.tiltTolDeg * DEG), 0, 6.2832); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 1.5; c.setLineDash([4, 3]); c.beginPath(); c.arc(nx, ny, R * Math.sin(CONFIG.sampling.tiltTolDeg * DEG), 0, 6.2832); c.stroke(); c.setLineDash([]);
     c.fillStyle = n.y >= 0 ? '#ffffff' : 'rgba(255,255,255,0.25)'; c.beginPath(); c.arc(nx, ny, 3.6, 0, 6.2832); c.fill();
-    c.strokeStyle = 'rgba(255,178,36,0.95)'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(cx - 11, cy); c.lineTo(cx + 11, cy); c.moveTo(cx, cy - 11); c.lineTo(cx, cy + 11); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.55)'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(cx - 11, cy); c.lineTo(cx + 11, cy); c.moveTo(cx, cy - 11); c.lineTo(cx, cy + 11); c.stroke();
   }
 
   // 载荷 2：雷达剖面图（风化层散斑 / 基岩层理 / 砾石 / 地表亮线）
@@ -274,18 +351,18 @@ export class Hud {
       if (pen) c.lineTo(x, y); else { c.moveTo(x, y); pen = true; }
     }
     c.stroke();
-    c.fillStyle = 'rgba(79,227,255,0.6)'; c.fillRect(((tick % 24) / 24) * W, 0, 1.5, H);
-    c.fillStyle = 'rgba(185,244,255,0.85)'; c.font = '10px Consolas, monospace';
+    c.fillStyle = 'rgba(79,227,255,0.6)'; c.fillRect(((tick % 24) / 24) * W, 0, 1.5, H);   // 扫描线：载荷正在工作，青色
+    c.fillStyle = 'rgba(255,255,255,0.72)'; c.font = '10px Consolas, "Microsoft YaHei UI", sans-serif';
     c.fillText('0', 3, y0 + 10); c.fillText('5 m', 3, H - 4); c.fillText('-4 m', W - 30, y0 + 10);
   }
   // 载荷 3：热发射谱
   drawSpectrum(s) {
     const c = this.plCtx, W = 280, H = 140, x0 = 26, x1 = W - 8, yT = 12, yB = H - 20;
     const X = (w) => x0 + (x1 - x0) * (w - 2) / 18, Y = (v) => yB - (yB - yT) * clamp((v - 0.5) / 0.55, 0, 1);
-    c.fillStyle = '#020a10'; c.fillRect(0, 0, W, H);
-    c.strokeStyle = 'rgba(79,227,255,0.22)'; c.lineWidth = 1;
+    c.fillStyle = '#06090c'; c.fillRect(0, 0, W, H);
+    c.strokeStyle = 'rgba(255,255,255,0.10)'; c.lineWidth = 1;
     for (let i = 0; i <= 4; i++) { const y = yT + (yB - yT) * i / 4; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); }
-    c.strokeStyle = '#ffb224'; c.lineWidth = 2; c.beginPath();
+    c.strokeStyle = 'rgba(255,255,255,0.92)'; c.lineWidth = 2; c.beginPath();
     for (let i = 0; i < s.n; i++) { const w = 2 + 18 * i / (s.n - 1); if (i) c.lineTo(X(w), Y(s.e[i])); else c.moveTo(X(w), Y(s.e[i])); }
     c.stroke();
     c.fillStyle = 'rgba(185,244,255,0.85)'; c.font = '10px Consolas, monospace';
@@ -300,7 +377,7 @@ export class Hud {
     c.fillStyle = '#020a10'; c.fillRect(0, 0, W, H);
     c.strokeStyle = 'rgba(79,227,255,0.22)'; c.lineWidth = 1;
     for (let i = 0; i <= 3; i++) { const y = yT + (yB - yT) * i / 3; c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); }
-    c.strokeStyle = '#4fe3ff'; c.lineWidth = 2; c.beginPath();
+    c.strokeStyle = 'rgba(255,255,255,0.92)'; c.lineWidth = 2; c.beginPath();
     for (let i = 0; i <= N; i++) {
       const w = 0.4 + 2.1 * i / N, v = 0.05 + 0.09 * i / N - band * Math.exp(-(((w - 1.0) / 0.22) ** 2));
       if (i) c.lineTo(X(w), Y(v)); else c.moveTo(X(w), Y(v));
@@ -319,10 +396,10 @@ export class Hud {
   drawIdle() {
     const c = this.plCtx, W = 280, H = 140;
     c.fillStyle = '#020a10'; c.fillRect(0, 0, W, H);
-    c.strokeStyle = 'rgba(79,227,255,0.14)'; c.lineWidth = 1;
+    c.strokeStyle = 'rgba(255,255,255,0.07)'; c.lineWidth = 1;
     for (let i = 1; i < 8; i++) { c.beginPath(); c.moveTo(i * 35, 0); c.lineTo(i * 35, H); c.stroke(); }
     for (let j = 1; j < 4; j++) { c.beginPath(); c.moveTo(0, j * 35); c.lineTo(W, j * 35); c.stroke(); }
-    c.fillStyle = 'rgba(185,244,255,0.6)'; c.font = '12px Consolas, monospace'; c.textAlign = 'center';
+    c.fillStyle = 'rgba(255,255,255,0.5)'; c.font = '12px Consolas, "Microsoft YaHei UI", sans-serif'; c.textAlign = 'center';
     c.fillText('载荷待机', W / 2, H / 2 + 4); c.textAlign = 'start';
   }
 }

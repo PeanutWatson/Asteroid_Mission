@@ -211,7 +211,7 @@ export const CONFIG = {
   },
 
   // ───────────────────────── 音频 ─────────────────────────
-  audio: { master: 0.7, trueSilence: false },
+  audio: { master: 0.7, trueSilence: false, bgm: { src: 'assets/bgm.mp3', volume: 0.35 } },
 
   // ───────────────────────── 画质档位 ─────────────────────────
   quality: {

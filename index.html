@@ -103,51 +103,63 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color:
 #steps li.on { color: #fff; border-color: var(--acc); background: var(--acc-bg); box-shadow: 0 0 0.9em rgba(79, 227, 255, 0.22); }
 #steps li.fail { color: var(--bad); border-color: var(--bad); text-decoration: line-through; }
 
-/* ── 中央引导卡：正在做 / 要做到 / 现在按（唯一带呼吸光的是「现在按」的按键） ── */
-#center { position: absolute; top: 3.7em; left: 50%; transform: translateX(-50%); width: min(44em, calc(100vw - 41em)); display: flex; flex-direction: column; align-items: center; gap: 0.7em; }
-#center.empty { visibility: hidden; }
-#guide { width: 100%; padding: 0.45em 0.9em 0.5em; background: linear-gradient(180deg, rgba(9, 13, 17, 0.88), rgba(4, 7, 10, 0.82)); }
-.gline { display: flex; align-items: baseline; gap: 0.7em; line-height: 1.6; }
-.gk { position: relative; left: -0.25em; flex: none; width: 3.3em; font-size: 0.82em; color: var(--w2); letter-spacing: 0.08em; }
-/* 行首几何图标：点 = 正在做，环 = 要做到，三角 = 现在按。绝对定位在标签与正文之间（居中），不占行高；标签用 left 偏移左移 0.2em 给图标让位 */
-.gk::before { content: ""; position: absolute; right: -0.63em; top: 50%; width: 0.46em; height: 0.46em; margin-top: -0.23em; }
-#guide .gline:nth-child(1) .gk::before { border-radius: 50%; background: var(--acc); }
-#guide .gline:nth-child(2) .gk::before { border-radius: 50%; border: 1px solid var(--w3); }
-#guide .gline:nth-child(4) .gk::before { width: 0; height: 0; margin-top: -0.26em; border-style: solid; border-width: 0.26em 0 0.26em 0.42em; border-color: transparent transparent transparent var(--acc); }
-#gStatus { color: var(--w1); font-size: 1.14em; letter-spacing: 0.06em; font-family: var(--f-val); }
-#gGoal { color: var(--w2); font-family: var(--f-val); }
-#gConds { display: flex; flex-wrap: wrap; gap: 0.3em 0.45em; }
-.cond { display: inline-flex; align-items: center; gap: 0.4em; padding: 0 0.55em; border: 1px solid rgba(255, 178, 36, 0.5); color: var(--warn); background: rgba(255, 178, 36, 0.10); white-space: nowrap; font-size: 0.92em; }
-.cond i { width: 0.5em; height: 0.5em; border-radius: 50%; background: currentColor; }
-.cond b { color: var(--w1); font-weight: 600; font-family: var(--f-val); font-variant-numeric: tabular-nums; }
-.cond em { font-style: normal; opacity: 0.72; }
-.cond.ok { border-color: rgba(77, 255, 181, 0.5); color: var(--ok); background: rgba(77, 255, 181, 0.10); }
-.gline.act { flex-wrap: wrap; align-items: center; margin-top: 0.25em; padding: 0.2em 0.6em; border-left: 3px solid var(--acc); background: linear-gradient(90deg, rgba(79, 227, 255, 0.16), rgba(79, 227, 255, 0.03)); }
-#gAction { color: var(--w1); font-size: 1.2em; white-space: nowrap; font-family: var(--f-val); }
-#gKeys { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3em 0.7em; margin-left: auto; }
+/* ── 顶部中央：固定位置的状态提示 + 瞬时提示条（3.5 s 后淡出；结局演出时由 #toast 变成字幕） ── */
+#center { position: absolute; top: 3.7em; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 0.5em; }
+
+/* ── 状态提示（固定在页面顶部中央，不随探测器移动）：正在做什么 + 现在该做什么（唯一带呼吸光的是「现在按」的按键） ── */
+.ptip { display: flex; flex-direction: column; align-items: center; gap: 0.2em; white-space: nowrap;
+  text-shadow: 0 0 0.4em rgba(0, 0, 0, 0.92), 0 0 0.14em rgba(0, 0, 0, 0.92); }
+.pt1 { display: flex; align-items: center; gap: 0.5em; color: var(--w2); font-size: 0.9em; letter-spacing: 0.08em; }
+.pt1::before { content: ""; flex: none; width: 0.46em; height: 0.46em; border-radius: 50%; background: var(--acc); }   /* 点 = 正在做 */
+#gStatus { color: var(--w1); font-family: var(--f-val); }
+.pt2 { display: flex; align-items: center; gap: 0.8em; }
+#gAction { color: var(--w1); font-size: 1.14em; font-family: var(--f-val); }
+#gKeys { display: inline-flex; gap: 0.7em; }
 .key { display: inline-flex; align-items: center; gap: 0.35em; white-space: nowrap; color: var(--w2); font-size: 0.92em; }
 kbd { font: inherit; font-weight: 600; color: #fff; padding: 0 0.45em; border: 1px solid var(--acc); border-bottom-width: 2px; border-radius: 0.2em; background: var(--acc-bg); font-family: var(--f-val); }
-.gline.act kbd { animation: breathe 2.4s ease-in-out infinite; }
+.pt2 kbd { animation: breathe 2.4s ease-in-out infinite; }
 @keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 rgba(79, 227, 255, 0); } 50% { box-shadow: 0 0 0.75em 0.05em rgba(79, 227, 255, 0.6); } }
-@media (prefers-reduced-motion: reduce) { .gline.act kbd { animation: none; } }
-.gprog { display: none; align-items: center; gap: 0.7em; margin-top: 0.3em; }
-.gprog.on { display: flex; }
-#gProgText { font-family: var(--f-val); font-variant-numeric: tabular-nums; }
-.gprog .track { flex: 1; height: 0.5em; }
+@media (prefers-reduced-motion: reduce) { .pt2 kbd { animation: none; } }
+.ptip .gprog { display: none; align-items: center; gap: 0.7em; margin-top: 0.15em; align-self: stretch; }
+.ptip .gprog.on { display: flex; }
+#gProgText { font-family: var(--f-val); font-variant-numeric: tabular-nums; font-size: 0.9em; }
+.gprog .track { flex: 1; min-width: 7em; height: 0.5em; }
 .gprog.urgent .track i { background: linear-gradient(90deg, #a11d1d, var(--bad)); }
 .gprog.urgent #gProgText { color: #ffd0d0; }
-#gWarn { display: none; margin-top: 0.3em; padding: 0.1em 0.6em; border-left: 3px solid var(--warn); color: var(--warn); background: rgba(255, 178, 36, 0.10); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#gWarn { display: none; margin-top: 0.1em; padding: 0 0.6em; border-left: 3px solid var(--warn); color: var(--warn); background: rgba(255, 178, 36, 0.10); white-space: nowrap; }
 #gWarn.on { display: block; }
 #gWarn.bad { border-color: var(--bad); color: #ffd0d0; background: rgba(255, 82, 82, 0.16); }
 
-/* ── 底部：关键读数（数字放大、标签缩小）+ 最新事件（点击展开最近 7 条） ── */
+/* ── 探测器悬浮 HUD：四个关键读数排成一列贴在探测器旁边跟着它走（位置由 main.js 每帧给出） ──
+   读数列朝向探测器的那一侧有一条 1px 竖线，用一条 1px 引线连到探测器；右侧放不下时整列翻到左边。
+   每行三格：标签 / 当前值 / 目标限值（限值弱化显示，只在当前步骤真的关心这个量时才出现） */
+#probeHud { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.phc { position: absolute; left: 0; top: 0; display: grid; grid-template-columns: auto auto auto; justify-content: start; align-items: baseline;
+  column-gap: 0.9em; row-gap: 0.1em; line-height: 1.3; padding: 0.1em 0 0.1em 0.75em; border-left: 1px solid var(--w3); white-space: nowrap;
+  text-shadow: 0 0 0.4em rgba(0, 0, 0, 0.92), 0 0 0.14em rgba(0, 0, 0, 0.92); }
+.phc.flip { border-left: none; border-right: 1px solid var(--w3); padding: 0.1em 0.75em 0.1em 0; }
+.phr { display: contents; }
+.phc small { font-size: 0.78em; letter-spacing: 0.1em; color: var(--w2); }
+.phc b { text-align: right; font-size: 1.25em; font-weight: 600; color: var(--w1); font-family: var(--f-val); font-variant-numeric: tabular-nums; }
+.phc em { font-style: normal; font-size: 0.78em; color: var(--w3); font-family: var(--f-val); }
+.phr.warn small, .phr.warn b { color: var(--warn); }
+.pl { position: absolute; left: 0; top: 0; height: 1px; background: var(--w3); transform-origin: 0 0; }
+
+/* ── 探测器悬浮 HUD：四个关键读数排成一列，贴在探测器旁边跟着它走（位置由 main.js 每帧给出） ──
+   朝向探测器的那一侧有一条 1px 竖线，竖线与探测器之间用一条 1px 引线连起来；右侧放不下时整列翻到左边 */
+#probeHud { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.phc { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; gap: 0.12em; padding: 0.1em 0 0.1em 0.75em;
+  border-left: 1px solid var(--w3); white-space: nowrap;
+  text-shadow: 0 0 0.4em rgba(0, 0, 0, 0.92), 0 0 0.14em rgba(0, 0, 0, 0.92); }
+.phc.flip { border-left: none; border-right: 1px solid var(--w3); padding: 0.1em 0.75em 0.1em 0; }
+.phr { display: flex; align-items: baseline; justify-content: space-between; gap: 1.2em; line-height: 1.3; }
+.phr small { font-size: 0.78em; letter-spacing: 0.1em; color: var(--w2); }
+.phr b { font-size: 1.25em; font-weight: 600; color: var(--w1); font-family: var(--f-val); font-variant-numeric: tabular-nums; }
+.phr.warn small, .phr.warn b { color: var(--warn); }
+.pl { position: absolute; left: 0; top: 0; height: 1px; background: var(--w3); transform-origin: 0 0; }
+
+/* ── 底部：最新事件（点击展开最近 7 条）+ Tab 详情 + 帧率 ── */
 #bottom { position: absolute; left: 0.8em; right: 0.8em; bottom: 0.6em; display: flex; align-items: center; gap: 1.4em; padding: 0.35em 0.9em; }
-#reads { display: flex; gap: 1.6em; flex: none; }
-.read { display: flex; flex-direction: column; line-height: 1.25; }
-.read small { font-size: 0.8em; color: var(--w2); }
-.read b { font-size: 1.6em; font-weight: 600; color: var(--w1); font-family: var(--f-val); font-variant-numeric: tabular-nums; }
-.read.warn b { color: var(--warn); }
-.read.bad b { color: var(--bad); }
 #event { position: relative; flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; }
 #eventLine { display: flex; gap: 0.5em; min-width: 0; white-space: nowrap; overflow: hidden; }
 #eventText { overflow: hidden; text-overflow: ellipsis; }
@@ -170,9 +182,9 @@ kbd { font: inherit; font-weight: 600; color: #fff; padding: 0 0.45em; border: 1
 #toast { padding: 0.4em 1.4em; border: 1px solid var(--hair); background: rgba(6, 10, 14, 0.84); color: var(--w1); font-size: 1.45em; opacity: 0; transition: opacity 0.35s; white-space: nowrap; }
 #toast.show { opacity: 1; }
 #toast small { font-size: 0.6em; color: var(--acc); margin-right: 0.8em; }
-/* 结局演出：引导卡收起，字幕回到画面 21% 处（center 退回静态定位，toast 相对 #hud 定位） */
+/* 结局演出：字幕回到画面 21% 处（center 退回静态定位，toast 相对 #hud 定位） */
 #hud.cine #center { position: static; transform: none; width: auto; display: block; }
-#hud.cine #guide { display: none; }
+#hud.cine .ptip { display: none; }
 #hud.cine #toast { position: absolute; left: 50%; top: 21%; transform: translateX(-50%); }
 
 /* ── 视角特效：第一人称（舷窗边框 + 暗角 + 噪点）、导航相机（扫描线 + 十字准星 + 时间码） ── */
@@ -199,7 +211,7 @@ kbd { font: inherit; font-weight: 600; color: #fff; padding: 0 0.45em; border: 1
 #navfx .ft { position: absolute; left: var(--dl); bottom: 4.8em; background: rgba(0, 0, 0, 0.6); padding: 0 0.6em; transition: left 0.28s ease; }
 
 /* ── 载荷仪器界面覆盖层（正在工作的载荷取景框：青色） ── */
-#inst { position: absolute; left: var(--dl); right: var(--dr); top: calc(var(--guide-b, 4.4em) + 0.8em); bottom: 4.8em; border: 1px solid rgba(79, 227, 255, 0.5); display: none; transition: left 0.28s ease, right 0.28s ease; font-family: var(--f-val); }
+#inst { position: absolute; left: var(--dl); right: var(--dr); top: 4.6em; bottom: 4.8em; border: 1px solid rgba(79, 227, 255, 0.5); display: none; transition: left 0.28s ease, right 0.28s ease; font-family: var(--f-val); }
 #hud.payload #inst { display: block; }
 #inst .c { position: absolute; width: 1.6em; height: 1.6em; border: 2px solid var(--acc); }
 #inst .c1 { left: -2px; top: -2px; border-right: none; border-bottom: none; } #inst .c2 { right: -2px; top: -2px; border-left: none; border-bottom: none; }
@@ -262,6 +274,16 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
     <div class="lg"><span id="instL0"></span><i id="instBar"></i><span id="instL1"></span></div>
   </div>
 
+  <div id="probeHud" class="hidden">
+    <i class="pl"></i>
+    <div class="phc">
+      <div class="phr"><small>高度</small><b>—— m</b></div>
+      <div class="phr"><small>下降率</small><b>—— m/s</b></div>
+      <div class="phr"><small>水平偏差</small><b>—— m</b></div>
+      <div class="phr"><small>相对速度</small><b>—— m/s</b></div>
+    </div>
+  </div>
+
   <div id="topbar" class="panel">
     <div class="seg brand"><b>天问二号</b><span>2016 HO3 采样任务</span></div>
     <ol id="steps" aria-label="任务阶段">
@@ -279,12 +301,10 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
     </div>
   </div>
 
-  <div id="center" class="empty">
-    <div id="guide" class="panel">
-      <div class="gline"><span class="gk">正在做</span><span id="gStatus"></span></div>
-      <div class="gline"><span class="gk">要做到</span><span id="gGoal"></span></div>
-      <div class="gline" id="gCondsRow"><span class="gk"></span><span id="gConds"></span></div>
-      <div class="gline act"><span class="gk">现在按</span><span id="gAction"></span><span id="gKeys"></span></div>
+  <div id="center">
+    <div class="ptip">
+      <div class="pt1"><span id="gStatus"></span></div>
+      <div class="pt2"><span id="gAction"></span><span id="gKeys"></span></div>
       <div class="gprog" id="gProg"><span id="gProgText"></span><div class="track"><i id="gProgBar"></i></div></div>
       <div id="gWarn"></div>
     </div>
@@ -343,7 +363,6 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
   </div>
 
   <div id="bottom" class="panel">
-    <div id="reads"></div>
     <div id="event" class="click" title="点击展开 / 收起事件记录">
       <div id="logItems"></div>
       <div id="eventLine"><span class="tri">▸</span><span id="eventText"></span></div>

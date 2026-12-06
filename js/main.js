@@ -258,6 +258,32 @@ function updateSiteLabel() {
   hud.setSiteLabel((_v.x * 0.5 + 0.5) * window.innerWidth, (-_v.y * 0.5 + 0.5) * window.innerHeight, vis, S.name);
 }
 
+// ── 探测器悬浮 HUD：四个关键读数贴在探测器屏幕包围盒四角外侧（位置在这里算，数值由 hud.js 按 12 Hz 取） ──
+// 第三人称锚定探测器本体（机体系包围盒 8 个角点投影），第一人称 / 导航相机锚定画面中心；切换视角时按过渡进度插值。
+const PH_SIGNS = [-1, 1];
+const _ph = { cx: 0, cy: 0, hw: 0, hh: 0, minHw: 0, minHh: 0, pad: 12 };
+function updateProbeHud() {
+  if (state !== 'play' && state !== 'paused') { hud.setProbeHud(null); return; }
+  const W = window.innerWidth, H = window.innerHeight, b = phys.body;
+  camera.updateMatrixWorld();                                   // project() 用的是 matrixWorldInverse，相机位姿刚改过
+  // 探测器本体的屏幕包围盒（机体系：±X 翼展、±Y 机身高 + 缓冲腿 / 采样触手、±Z 机体进深 + 翼盘）
+  const hx = CONFIG.probe.wingSpan / 2, hy0 = -1.1 - 1.6 - Math.max(0, mission.tentExt), hy1 = 2.0, hz = 2.4;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, ok = true;
+  for (const sx of PH_SIGNS) for (const sy of PH_SIGNS) for (const sz of PH_SIGNS) {
+    _p.set(sx * hx, sy < 0 ? hy0 : hy1, sz * hz).applyQuaternion(b.quat).add(b.pos).project(camera);
+    if (!(_p.z > -1 && _p.z < 1)) { ok = false; continue; }      // 有角点在相机背后：包围盒不可用
+    const px = (_p.x * 0.5 + 0.5) * W, py = (-_p.y * 0.5 + 0.5) * H;
+    if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+  }
+  const k = rig.view === 0 ? 1 - smoothstep(0, 1, rig.blend) : smoothstep(0, 1, rig.blend);   // 0 = 锚定探测器，1 = 锚定画面中心
+  const cHw = W * 0.17, cHh = H * 0.12;
+  const on = ok && x1 > 0 && x0 < W && y1 > 0 && y0 < H;        // 探测器至少有一部分在画面里
+  const pCx = on ? (x0 + x1) / 2 : W / 2, pCy = on ? (y0 + y1) / 2 : H / 2, pHw = on ? (x1 - x0) / 2 : cHw, pHh = on ? (y1 - y0) / 2 : cHh;
+  _ph.cx = lerp(pCx, W / 2, k); _ph.cy = lerp(pCy, H / 2, k); _ph.hw = lerp(pHw, cHw, k); _ph.hh = lerp(pHh, cHh, k);
+  _ph.minHw = W * 0.08; _ph.minHh = H * 0.06; _ph.pad = Math.max(10, Math.round(H * 0.016));
+  hud.setProbeHud(k > 0.02 || on ? _ph : null);                 // 探测器出画时隐藏
+}
+
 // ── 鼠标左键点表面：把采样点设到点击处 ──
 const ray = new THREE.Raycaster();
 input.onClick = (x, y) => {
@@ -353,7 +379,7 @@ function frame(now) {
   if (cine) {
     if (camera.view) camera.clearViewOffset();                             // 结局演出自己运镜，不带第三人称的下移
     if (state === 'ending' && ending.update(dt)) { state = 'over'; mission.finish(); hud.showEnd(mission); }
-  } else { autoCamera(dt); updateCamera(dt); applyViewClass(); updateSiteLabel(); }
+  } else { autoCamera(dt); updateCamera(dt); applyViewClass(); updateSiteLabel(); updateProbeHud(); }
   sky.position.copy(camera.position);
   const c = mission.cmd;
   audio.update(dt, { main: c.main, ion: c.ion || state === 'ending', rcs: [c.tx, c.ty, c.tz, c.rx, c.ry, c.rz], press: c.press, gas: c.gas, drill: c.drill });

@@ -20,13 +20,14 @@ const KEYS = [
   ['滚轮', '缩放'], ['方向键', '与 I K J L 等效（姿态）'],
 ];
 const STEP_ORDER = ['cruise', 'survey', 'descent', 'sampling', 'ascent', 'return'];
+const PH_LABELS = ['高度', '下降率', '水平偏差', '相对速度'];      // 读数列四行对应的条件灯标签（ms.guide.conds 里按标签取目标限值）
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const IDS = ['modeChip', 'worldFirst', 'met', 'fAlt', 'fVz', 'fVe', 'fVn', 'fV', 'fW', 'fTilt', 'fDist', 'fCent', 'fTemp',
   'siteId', 'sName', 'sLat', 'sAlt', 'sStr', 'sSlope', 'sRho', 'sAtt', 'sMass', 'bChem', 'tChem', 'bIon', 'tIon', 'bThr', 'tThr', 'sIon', 'sAuto', 'sLight', 'rcs',
   'p1', 'p2', 'p3', 'plLabel', 'plScan', 'plCap', 'plCanvas', 'ball', 'fps',
-  'steps', 'center', 'gStatus', 'gGoal', 'gCondsRow', 'gConds', 'gAction', 'gKeys', 'gProg', 'gProgText', 'gProgBar', 'gWarn',
-  'reads', 'event', 'eventLine', 'eventText', 'logItems', 'detail', 'gripL', 'gripR', 'guide',
-  'siteLabel', 'toast', 'instName', 'instInfo', 'instScale', 'instL0', 'instL1', 'instBar', 'navTc', 'navFt', 'noise', 'start', 'help', 'pause', 'end', 'endBody', 'fade', 'boot',
+  'steps', 'center', 'gStatus', 'gAction', 'gKeys', 'gProg', 'gProgText', 'gProgBar', 'gWarn',
+  'event', 'eventLine', 'eventText', 'logItems', 'detail', 'gripL', 'gripR',
+  'topbar', 'bottom', 'probeHud', 'siteLabel', 'toast', 'inst', 'instName', 'instInfo', 'instScale', 'instL0', 'instL1', 'instBar', 'navTc', 'navFt', 'noise', 'start', 'help', 'pause', 'end', 'endBody', 'fade', 'boot',
   'btnSilence', 'btnQuality', 'speedChip', 'apChip'];
 
 export class Hud {
@@ -37,10 +38,17 @@ export class Hud {
     this.tc = new Map(); this.cc = new Map();
     this.logs = []; this.acc = 1; this.tick = 0; this.view = 'third';
     this.stepSig = ''; this.toastT = 0;
-    this.open = { l: false, r: false }; this.autoR = false; this.payload = false; this.rootSig = ''; this.guideB = '';
+    this.open = { l: false, r: false }; this.autoR = false; this.payload = false; this.rootSig = '';
     this.ballCtx = this.el.ball.getContext('2d');
     this.plCtx = this.el.plCanvas.getContext('2d');
     this.rcsEls = Array.from(this.el.rcs.children);
+    this.phc = document.querySelector('#probeHud .phc');                 // 探测器悬浮 HUD：一条竖列
+    this.phr = Array.from(document.querySelectorAll('#probeHud .phr'));  // 列里的四行：高度 / 下降率 / 水平偏差 / 相对速度
+    this.pl = document.querySelector('#probeHud .pl');                  // 列与探测器之间的一条 1px 引线
+    this.phSize = null; this.phOff = true;
+    this.ptip = document.querySelector('#center .ptip');                  // 顶部中央的状态提示（固定位置，不跟探测器）
+    this.tipOff = false;
+    this.instTx = ['.t1', '.t2', '.lg', '.sc'].map((s) => this.el.inst.querySelector(s));   // 载荷取景框四角的文字（安全区障碍）
     this.stepEls = Array.from(this.el.steps.children);
     this.el.event.addEventListener('click', () => this.el.event.classList.toggle('open'));   // 点击展开 / 收起事件记录
     // 左右抽屉：点侧边把手单开一侧；点底栏「Tab 详情」或按 Tab 两边一起开 / 收
@@ -231,12 +239,9 @@ export class Hud {
       this.set('navFt', 'ALT ' + (m.hit ? fmt(m.alt, 2) + ' m' : '—— m') + ' · 帧 ' + String(Math.floor(ms.realTime * 12)).padStart(5, '0'));
     }
 
-    // 中央引导卡 + 底部关键读数
-    this.renderGuide(ms, info);
-    // 载荷取景框（#inst）要落在引导卡下方：把引导卡底边写进 CSS 变量，#inst 用它做 top
-    const gbs = this.el.guide.getBoundingClientRect().bottom > 0 ? this.el.guide.getBoundingClientRect().bottom.toFixed(1) + 'px' : '';
-    if (gbs !== this.guideB) { this.guideB = gbs; if (gbs) this.root.style.setProperty('--guide-b', gbs); else this.root.style.removeProperty('--guide-b'); }
-    this.renderReads(ms);
+    // 探测器上方的状态提示 + 探测器旁的读数列
+    this.renderTip(ms, info);
+    this.renderProbeHud(ms);
   }
 
   // 顶栏阶段进度条：已完成的阶段标绿，当前阶段高亮，失败时标红
@@ -249,16 +254,13 @@ export class Hud {
     });
   }
 
-  // 中央引导卡：正在做 / 要做到（条件灯）/ 现在按（按键）/ 进度 / 告警。
+  // 探测器上方的状态提示（12 Hz）：正在做什么 + 现在该做什么 + 该按哪个键 + 计时进度 + 告警。
   // 数据全部来自 mission.guide（mission.js 每 0.15 s 更新一次），这里只负责渲染，不做逻辑判断。
-  renderGuide(ms, info) {
-    const g = ms.guide;
-    if (!g || !g.status) { this.cls('center', 'empty'); return; }
-    this.cls('center', '');
+  renderTip(ms, info) {
+    const g = ms.guide, tip = this.ptip;
+    if (!g || !g.status) { if (!this.tipOff) { this.tipOff = true; tip.classList.add('hidden'); } return; }
+    if (this.tipOff) { this.tipOff = false; tip.classList.remove('hidden'); }
     this.set('gStatus', g.status);
-    this.set('gGoal', g.goal);
-    this.cls('gCondsRow', g.conds.length ? 'gline' : 'gline hidden');
-    this.html('gConds', g.conds.map((c) => '<span class="cond' + (c.ok ? ' ok' : '') + '"><i></i>' + esc(c.label) + '<b>' + esc(c.value) + '</b>' + (c.limit ? '<em>/ ' + esc(c.limit) + '</em>' : '') + '</span>').join(''));
     // 自动驾驶接通时，「现在按」改成它正在做什么（自动驾驶的状态在 main.js 里，不在任务状态机里）
     let action = g.action, keys = g.keys;
     if (info.auto) { action = '自动驾驶 · ' + (info.autoInfo || '待命'); keys = [['任意飞行键', '接管']]; }
@@ -267,34 +269,69 @@ export class Hud {
     const p = g.progress;
     this.cls('gProg', p ? (p.urgent ? 'gprog on urgent' : 'gprog on') : 'gprog');
     if (p) { this.set('gProgText', p.label + '  ' + p.text); this.bar('gProgBar', p.max > 0 ? p.t / p.max : 0); }
-    // 告警不再单独占一块闪烁的面板，并入引导卡的一行（最多两条）
+    // 告警并入状态提示（最多两条）
     const ws = ms.warnings, w = ws.length ? ws.slice(0, 2).join(' · ') : '';
     this.set('gWarn', w);
     this.cls('gWarn', w ? (/过大|超差|超限|耗尽|无回波|未获|飞离/.test(ws[0]) ? 'on bad' : 'on') : '');
   }
 
-  // 底部关键读数：只显示当前阶段最关键的 3–5 个数（完整读数仍在左右面板里）
-  renderReads(ms) {
-    const m = ms.m, b = ms.body, P = CONFIG.propulsion, S = CONFIG.sampling, ph = ms.phase;
-    const fuel = b.fuel.chem, low = fuel < P.propellant.chemical * P.lowWarn;
-    const r = [];
-    const add = (k, v, cls) => r.push({ k, v, cls: cls || '' });
-    const alt = () => add('高度', m.hit ? fmt(m.alt, 2) + ' m' : '—— m', m.hit ? '' : 'warn');
-    const fuelR = () => add('化学推进剂', fmt(fuel, 1) + ' kg', fuel <= 0 ? 'bad' : low ? 'warn' : '');
-    if (ph === 'cruise') {
-      add('距表面', fmt(m.surfDist, 1) + ' m'); add('接近速度', fmtSigned(m.closing, 2) + ' m/s'); add('相对速度', fmt(m.relSpeed, 2) + ' m/s'); fuelR();
-    } else if (ph === 'survey') {
-      add('距表面', fmt(m.surfDist, 1) + ' m'); add('距采样点', fmt(m.siteDist, 1) + ' m'); add('相对速度', fmt(m.relSpeed, 2) + ' m/s'); fuelR();
-    } else if (ph === 'descent') {
-      alt(); add('下降率', fmtSigned(m.vz, 3) + ' m/s'); add('水平偏差', fmt(m.lateral, 2) + ' m'); add('相对速度', fmt(m.relSpeed, 3) + ' m/s'); fuelR();
-    } else if (ph === 'sampling') {
-      alt(); add('下降率', fmtSigned(m.vz, 3) + ' m/s'); add('水平偏差', fmt(m.lateral, 2) + ' m'); add('样品', fmt(ms.sampleMass, 0) + ' / ' + S.goalMass + ' g'); fuelR();
-    } else if (ph === 'ascent') {
-      alt(); add('距表面', fmt(m.surfDist, 1) + ' m'); add('上升率', fmtSigned(-m.vz, 3) + ' m/s'); fuelR();
-    } else {
-      add('任务耗时', fmtTime(ms.t0)); add('样品', fmt(ms.sampleMass, 0) + ' / ' + S.goalMass + ' g'); fuelR();
+  // 探测器旁读数列的文字（12 Hz）：高度 / 下降率 / 水平偏差 / 相对速度。
+  // 每行右侧的目标限值与报警色都直接取任务状态机的条件灯（ms.guide.conds）：当前步骤真的关心这个量才给限值，
+  // 没达标才报琥珀色 —— HUD 与任务判定永远一致，不会出现「数值超了但任务没管」或反过来的情况。
+  renderProbeHud(ms) {
+    const m = ms.m, conds = ms.guide && ms.guide.conds ? ms.guide.conds : [];
+    const vals = [
+      (m.hit ? fmt(m.alt, 2) : fmt(m.surfDist, 1)) + ' m',      // 激光无回波时改报「距表面」：巡航阶段高度一直显示「—— m」没有意义
+      fmtSigned(m.vz, 3) + ' m/s',
+      fmt(m.lateral, 2) + ' m',
+      fmt(m.relSpeed, 3) + ' m/s',
+    ];
+    for (let i = 0; i < 4; i++) {
+      const c = conds.find((x) => x.label === PH_LABELS[i]), lim = c && c.limit ? c.limit : '';
+      const warn = c ? !c.ok : (i === 0 && !m.hit);              // 没有对应条件灯时，只有「激光无回波」报琥珀色
+      const label = i === 0 && !m.hit ? '距表面' : PH_LABELS[i];
+      const sig = label + '|' + vals[i] + '|' + lim + '|' + warn;
+      if (this.tc.get('ph' + i) === sig) continue;
+      this.tc.set('ph' + i, sig);
+      const el = this.phr[i];
+      el.className = 'phr' + (warn ? ' warn' : '');
+      el.innerHTML = '<small>' + label + '</small><b>' + vals[i] + '</b>' + (lim ? '<em>' + esc(lim) + '</em>' : '');
+      this.phSize = null;                                     // 文字变了，列的尺寸要重测
     }
-    this.html('reads', r.map((x) => '<div class="read ' + x.cls + '"><small>' + x.k + '</small><b>' + x.v + '</b></div>').join(''));
+  }
+
+  // 探测器悬浮 HUD 的位置（每帧）：g = { cx, cy, hw, hh, minHw, minHh, pad }（CSS 像素，探测器屏幕包围盒）；g 为 null 时隐藏。
+  // 读数列贴在探测器右缘外侧、垂直居中（右侧放不下就整列翻到左边），夹在安全区（顶栏 / 底栏 / 抽屉把手）之内；
+  // 载荷取景框四角的文字只在水平方向压到这一列时才算进上 / 下边界。状态提示固定在页面顶部中央，不在这里定位。
+  setProbeHud(g) {
+    const e = this.el;
+    if (!g) { if (!this.phOff) { this.phOff = true; e.probeHud.classList.add('hidden'); } return; }
+    if (this.phOff) { this.phOff = false; e.probeHud.classList.remove('hidden'); }
+    const tb = e.topbar.getBoundingClientRect(), bt = e.bottom.getBoundingClientRect();
+    const gl = e.gripL.getBoundingClientRect(), gr = e.gripR.getBoundingClientRect();
+    const left = gl.width ? gl.right + g.pad : 0, right = gr.width ? gr.left - g.pad : window.innerWidth;
+    const top = tb.bottom + g.pad, bottom = bt.top - g.pad;
+    const tops = [], bots = [];
+    for (let i = 0; i < 4; i++) { const o = this.instTx[i]; if (o && o.getClientRects().length) (i < 2 ? tops : bots).push(o.getBoundingClientRect()); }
+    const hw = Math.max(g.hw, g.minHw);
+    // 读数列
+    const col = this.phc;
+    if (!this.phSize || !this.phSize[0]) this.phSize = [col.offsetWidth, col.offsetHeight];   // 隐藏期间量不到（0），显示后补测
+    const w = this.phSize[0], h = this.phSize[1], gap = hw + g.pad;
+    let side = 1, ax = g.cx + gap;
+    if (ax + w > right && g.cx - gap - w >= left) { side = -1; ax = g.cx - gap - w; }
+    let gt = top, gb = bottom;
+    for (const o of tops) if (ax + w > o.left - g.pad && ax < o.right + g.pad) gt = Math.max(gt, o.bottom + g.pad);
+    for (const o of bots) if (ax + w > o.left - g.pad && ax < o.right + g.pad) gb = Math.min(gb, o.top - g.pad);
+    if (ax < left) ax = left; else if (ax + w > right) ax = right - w;
+    let ay = g.cy - h / 2;
+    if (ay < gt) ay = gt; else if (ay + h > gb) ay = gb - h;
+    const cls = side > 0 ? 'phc' : 'phc flip';
+    if (this.cc.get('phc') !== cls) { this.cc.set('phc', cls); col.className = cls; }
+    col.style.transform = 'translate(' + ax.toFixed(1) + 'px,' + ay.toFixed(1) + 'px)';
+    const px = g.cx + side * g.hw, py = g.cy, dx = (side > 0 ? ax : ax + w) - px, dy = ay + h / 2 - py, ln = this.pl;
+    ln.style.width = Math.hypot(dx, dy).toFixed(1) + 'px';
+    ln.style.transform = 'translate(' + px.toFixed(1) + 'px,' + py.toFixed(1) + 'px) rotate(' + Math.atan2(dy, dx).toFixed(4) + 'rad)';
   }
 
   // 姿态指示球：从机体 +Y（采样轴）上方俯视的球；亮点 = 表面法向在机体坐标系里的方向，纬线 = 等倾角圈（90° 即当地地平）

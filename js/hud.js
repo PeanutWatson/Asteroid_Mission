@@ -29,7 +29,7 @@ const IDS = ['modeChip', 'worldFirst', 'met', 'fAlt', 'fVz', 'fVe', 'fVn', 'fV',
   'p1', 'p2', 'p3', 'plLabel', 'plScan', 'plCap', 'plCanvas', 'ball', 'fps',
   'steps', 'center', 'gStatus', 'gAction', 'gKeys', 'gProg', 'gProgText', 'gProgBar', 'gWarn',
   'event', 'eventLine', 'eventText', 'logItems', 'detail', 'gripL', 'gripR',
-  'topbar', 'bottom', 'probeHud', 'siteLabel', 'toast', 'inst', 'instName', 'instInfo', 'instScale', 'instL0', 'instL1', 'instBar', 'navTc', 'navFt', 'noise', 'start', 'help', 'pause', 'end', 'endBody', 'fade', 'boot',
+  'topbar', 'bottom', 'probeHud', 'siteLabel', 'earthLabel', 'earthArrow', 'earthText', 'toast', 'inst', 'instName', 'instInfo', 'instScale', 'instL0', 'instL1', 'instBar', 'navTc', 'navFt', 'noise', 'start', 'help', 'pause', 'end', 'endBody', 'fade', 'boot',
   'btnSilence', 'btnQuality', 'speedChip', 'apChip', 'holdChip', 'phBrake'];
 
 export class Hud {
@@ -123,8 +123,18 @@ export class Hud {
     e.style.left = x.toFixed(1) + 'px'; e.style.top = y.toFixed(1) + 'px';
     if (this.tc.get('siteLabel') !== text) { this.tc.set('siteLabel', text); e.textContent = text; }
   }
-  show(name, on) { this.el[name].classList.toggle('hidden', !on); }
-  fade(v) { this.el.fade.style.opacity = v; }
+  // 地球标记：g = { mode, x, y, ang, text }，mode = 'on'（画面内可见）/ 'dim'（画面内但被小行星挡住）/ 'edge'（出画，贴边 + 箭头）；g 为 null 时隐藏
+  setEarth(g) {
+    const e = this.el.earthLabel;
+    if (!g) { if (!this.earthOff) { this.earthOff = true; e.classList.add('hidden'); } return; }
+    if (this.earthOff) { this.earthOff = false; e.classList.remove('hidden'); }
+    const cls = 'el-' + g.mode;
+    if (this.cc.get('earthLabel') !== cls) { this.cc.set('earthLabel', cls); e.className = cls; }
+    e.style.left = g.x.toFixed(1) + 'px'; e.style.top = g.y.toFixed(1) + 'px';
+    if (this.tc.get('earthText') !== g.text) { this.tc.set('earthText', g.text); this.el.earthText.textContent = g.text; }
+    this.el.earthArrow.style.transform = 'rotate(' + g.ang.toFixed(3) + 'rad)';
+  }
+  show(name, on) { this.el[name].classList.toggle('hidden', !on); }  fade(v) { this.el.fade.style.opacity = v; }
   booted() { window.__twBooted = true; this.el.boot.classList.remove('show'); }
 
   // 结局：任务报告 / 失败原因

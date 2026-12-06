@@ -175,6 +175,12 @@ kbd { font: inherit; font-weight: 600; color: #fff; padding: 0 0.45em; border: 1
 .btn.sm { padding: 0.05em 0.55em; font-size: 0.9em; }
 
 #siteLabel { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); padding: 0 0.6em; border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(6, 10, 14, 0.74); color: var(--w1); white-space: nowrap; font-size: 0.9em; }
+/* 地球标记：画面内浮在地球上方（被小行星挡住时变暗）；出画时贴到屏幕边缘，箭头指向地球 */
+#earthLabel { position: absolute; left: 0; top: 0; transform: translate(-50%, -160%); display: flex; align-items: center; gap: 0.45em; padding: 0 0.55em; border: 1px solid rgba(120, 180, 255, 0.42); background: rgba(6, 10, 14, 0.66); color: #d5e8ff; white-space: nowrap; font-size: 0.84em; letter-spacing: 0.04em; }
+#earthLabel.el-dim { opacity: 0.42; }
+#earthLabel.el-edge { transform: translate(-50%, -50%); }
+#earthArrow { width: 0; height: 0; border-left: 0.36em solid transparent; border-right: 0.36em solid transparent; border-bottom: 0.62em solid #9fd0ff; }
+#earthLabel.el-on #earthArrow, #earthLabel.el-dim #earthArrow { display: none; }
 #toast { padding: 0.4em 1.4em; border: 1px solid var(--hair); background: rgba(6, 10, 14, 0.84); color: var(--w1); font-size: 1.45em; opacity: 0; transition: opacity 0.35s; white-space: nowrap; }
 #toast.show { opacity: 1; }
 #toast small { font-size: 0.6em; color: var(--acc); margin-right: 0.8em; }
@@ -369,6 +375,7 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
     <span id="fps"></span>
   </div>
   <div id="siteLabel" class="hidden"></div>
+  <div id="earthLabel" class="hidden"><i id="earthArrow"></i><span id="earthText"></span></div>
 </div>
 
 <div id="start" class="overlay"><div class="card">

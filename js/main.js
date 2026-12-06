@@ -18,6 +18,7 @@ import { Hud } from './hud.js';
 import { AudioEngine } from './audio.js';
 import { Input } from './input.js';
 import { Ending } from './ending.js';
+import { makeEarth, earthDirFromSun, earthAngularDeg } from './earth.js';
 
 const VIEWS = ['third', 'first', 'nav'];
 const VIEW_NAMES = { third: '第三人称', first: '第一人称', nav: '导航相机' };
@@ -87,8 +88,15 @@ const sprite = (color, opacity, scale, dist, dir) => {
 };
 sprite(new THREE.Color(14, 13, 11.5), 1, 240, 3500, sunDir);                                             // 日面
 sprite(0xfff1dc, 0.085, 2600, 3400, sunDir);                                                           // 日冕辉光（极淡）
-const earthDir = new THREE.Vector3(-0.62, 0.3, 0.72).normalize();
-sprite(new THREE.Color(0.35, 0.6, 1.25), 0.9, 30, 3300, earthDir);                                      // 地球：暗淡蓝点
+// 地球：距小行星约 1000 万公里，真实视直径只有 0.073°（1080p、48° 视场下不到 2 像素）。
+// 画面上按 CONFIG.earth.minAngularDeg 放大到「看得见、但依然只是远处一颗小蓝点」的圆面，并叠一层极淡的蓝色光晕；
+// 方向与结局演出共用（相对太阳相位角 35°，近乎满相），所以采样时看到的那颗蓝点，就是最后飞向的那颗地球。
+const earthDir = earthDirFromSun(sunDir);
+const EARTH_D = 3300;                                                                                   // 场景里的摆放距离（sky 组跟着相机走）
+const earthAng = Math.max(earthAngularDeg(), CONFIG.earth.minAngularDeg);
+const earth = makeEarth(EARTH_D * Math.tan(earthAng * DEG / 2), { sunW: sunDir, atmo: 0, halo: 5 });
+earth.group.position.copy(earthDir).multiplyScalar(EARTH_D);
+sky.add(earth.group);
 
 // ── 小行星与探测器 ──
 const ast = await Asteroid.create({ level: CONFIG.quality.high.level });      // 读取模型资产（assets/asteroid.bin）后构造
@@ -101,7 +109,7 @@ const audio = new AudioEngine();
 const input = new Input(canvas);
 const mission = new Mission({ physics: phys, probe, ast, hud, audio });
 const autopilot = new Autopilot({ mission, phys, ast, input, hud });
-const ending = new Ending({ scene, camera, probe, hud, stars, sunDir });
+const ending = new Ending({ scene, camera, probe, hud, stars, sunDir, ast });
 
 // ── 采样点标记：贴地圆环 + 沿法向的引线（挂在小行星本体上，随自转移动） ──
 const marker = new THREE.Group();
@@ -258,6 +266,33 @@ function updateSiteLabel() {
   hud.setSiteLabel((_v.x * 0.5 + 0.5) * window.innerWidth, (-_v.y * 0.5 + 0.5) * window.innerHeight, vis, S.name);
 }
 
+// ── 地球标记：画面内贴着地球显示「地球 · 距离」；被小行星挡住时变暗；出画时贴到屏幕边缘、用箭头指过去 ──
+// 地球只有十来个像素，没有标记的话玩家根本认不出哪颗星点是地球 —— 标记就是「存在感」的来源。
+const _ec = new THREE.Vector3(), _ew = new THREE.Vector3();
+const EARTH_TXT = '地球 · ' + Math.round(CONFIG.earth.distKm / 1e4) + ' 万公里';
+function updateEarthLabel() {
+  if (state !== 'play' && state !== 'paused') { hud.setEarth(null); return; }
+  const W = window.innerWidth, H = window.innerHeight;
+  camera.updateMatrixWorld();                                   // project() 用的是 matrixWorldInverse
+  _ew.copy(earthDir).multiplyScalar(EARTH_D).add(camera.position);       // 世界系位置（sky 组跟着相机走）
+  _ec.copy(_ew).applyMatrix4(camera.matrixWorldInverse);                 // 相机系：z < 0 才在镜头前方
+  _v.copy(_ew).project(camera);
+  const x = (_v.x * 0.5 + 0.5) * W, y = (-_v.y * 0.5 + 0.5) * H;
+  if (_ec.z < 0 && x > 8 && x < W - 8 && y > 8 && y < H - 8) {
+    // 被小行星挡住？（与小行星的距离场求交，和采样点标签同一套判据）
+    _qai.copy(ast.quatAt(phys.tSim, _qa)).invert();
+    _o.copy(camera.position).applyQuaternion(_qai); _d.copy(_ew).sub(camera.position).normalize().applyQuaternion(_qai);
+    const blocked = ast.raycast(_o.x, _o.y, _o.z, _d.x, _d.y, _d.z, _ro) < camera.position.distanceTo(_ew);
+    hud.setEarth({ mode: blocked ? 'dim' : 'on', x, y, ang: 0, text: EARTH_TXT });
+    return;
+  }
+  // 出画（含在镜头背后）：沿屏幕方向贴到边缘，箭头指向地球
+  let dx = _ec.x, dy = _ec.y;
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) dy = -1;
+  const m = 54, k = Math.min((W / 2 - m) / Math.max(1e-6, Math.abs(dx)), (H / 2 - m) / Math.max(1e-6, Math.abs(dy)));
+  hud.setEarth({ mode: 'edge', x: W / 2 + dx * k, y: H / 2 - dy * k, ang: Math.atan2(-dy, dx) + Math.PI / 2, text: '地球' });
+}
+
 // ── 探测器悬浮 HUD：四个关键读数贴在探测器屏幕包围盒四角外侧（位置在这里算，数值由 hud.js 按 12 Hz 取） ──
 // 第三人称锚定探测器本体（机体系包围盒 8 个角点投影），第一人称 / 导航相机锚定画面中心；切换视角时按过渡进度插值。
 const PH_SIGNS = [-1, 1];
@@ -381,7 +416,7 @@ function frame(now) {
   if (cine) {
     if (camera.view) camera.clearViewOffset();                             // 结局演出自己运镜，不带第三人称的下移
     if (state === 'ending' && ending.update(dt)) { state = 'over'; mission.finish(); hud.showEnd(mission); }
-  } else { autoCamera(dt); updateCamera(dt); applyViewClass(); updateSiteLabel(); updateProbeHud(); }
+  } else { autoCamera(dt); updateCamera(dt); applyViewClass(); updateSiteLabel(); updateProbeHud(); updateEarthLabel(); }
   sky.position.copy(camera.position);
   const c = mission.cmd;
   audio.update(dt, { main: c.main, ion: c.ion || state === 'ending', rcs: [c.tx, c.ty, c.tz, c.rx, c.ry, c.rz], press: c.press, gas: c.gas, drill: c.drill });
@@ -389,7 +424,7 @@ function frame(now) {
   // 阴影贴图隔帧更新：小行星自转很慢（60 fps 下每帧约 0.0005 rad），阴影滞后一帧的位移不到 2 cm，肉眼不可见，
   // 但阴影通道（33 万三角形写入 4096² 贴图）的开销省掉一半，帧率更稳。
   if ((frameNo++ & 1) === 0) renderer.shadowMap.needsUpdate = true;
-  // 结局演出：out（主场景，小行星）→ sep（地球为背景的分离场景）→ reentry（再入大气）
+  // 结局演出：out（主场景，小行星）→ depart（主场景，远离小行星 / 飞向地球）→ sep（地球为背景的分离场景）→ reentry（再入大气）
   const s = (cine && ending.currentScene()) || scene;
   if (useComposer) { renderPass.scene = s; composer.render(); } else renderer.render(s, camera);
 }

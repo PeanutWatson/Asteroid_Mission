@@ -1,14 +1,16 @@
-// 结局演出（开发文档 §8.5）：离开小行星（转场）→ 以地球为背景分离返回舱 → 飞向地球 → 再入大气（约 12 km/s，超第二宇宙速度，炽白等离子尾迹）→ 任务报告。
+// 结局演出（开发文档 §8.5）：离开小行星（转场）→ 远离小行星 / 飞向地球（两段镜头）→ 以地球为背景分离返回舱
+// → 再入大气（约 12 km/s，超第二宇宙速度，炽白等离子尾迹）→ 任务报告。
+// 前三段在主场景里做（小行星、探测器、星空、地球都在），探测器的位姿由这里接管；后两段各建一个独立场景。
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { clamp, lerp, smoothstep, DEG } from './util.js';
 import { makeGlowSprite } from './textures.js';
+import { makeEarth, earthDirFromSun, earthAngularDeg } from './earth.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _m = new THREE.Matrix4();
+const _a = new THREE.Vector3(), _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
 const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
 const TAIL = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n';
-const VS_SPHERE = 'varying vec3 vN; varying vec3 vV; varying vec3 vP; void main(){ vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz); vP = position; gl_Position = projectionMatrix * mv; }';
 
 // 等离子尾迹：沿长度方向衰减、中心亮边缘柔的加色锥面
 function trailMat(color, gain, len) {
@@ -23,47 +25,30 @@ function trailMat(color, gain, len) {
   });
 }
 
-// 地球（云层 + 晨昏线 + 大气边缘辉光）。uSun 必须是「地球本体坐标系」下的太阳方向 —— 地球自转时要把世界系太阳方向转回来，
-// 否则昼夜分界线会跟着球一起转。返回 { group, uSun }。
-function makeEarth(R, sunWorld) {
-  const earth = new THREE.Mesh(new THREE.SphereGeometry(R, 128, 96), new THREE.ShaderMaterial({
-    uniforms: { uSun: { value: sunWorld.clone() } },
-    vertexShader: VS_SPHERE,
-    fragmentShader: 'uniform vec3 uSun; varying vec3 vN; varying vec3 vV; varying vec3 vP; void main(){' +
-      ' float ndv = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0); float rim = pow(1.0 - ndv, 2.2); vec3 p = normalize(vP);' +
-      ' float cl = sin(p.x * 17.0 + sin(p.y * 11.0) * 2.0) * sin(p.y * 23.0 + p.z * 9.0) + 0.5 * sin(p.z * 41.0 + p.x * 29.0);' +
-      ' float cloud = smoothstep(0.5, 1.1, cl); float day = smoothstep(-0.3, 0.4, dot(p, uSun));' +
-      ' vec3 col = mix(vec3(0.012, 0.03, 0.075), vec3(0.09, 0.13, 0.2), cloud);' +
-      ' col = mix(col, col * 4.0 + vec3(0.02, 0.05, 0.1), day * 0.6);' +
-      ' col += vec3(0.18, 0.42, 0.95) * rim * (0.25 + 0.75 * day);' +
-      ' gl_FragColor = vec4(col, 1.0);' + TAIL + '}',
-  }));
-  const atmo = new THREE.Mesh(new THREE.SphereGeometry(R * 1.012, 128, 96), new THREE.ShaderMaterial({
-    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-    vertexShader: VS_SPHERE,
-    fragmentShader: 'varying vec3 vN; varying vec3 vV; void main(){ float ndv = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0); gl_FragColor = vec4(vec3(0.25, 0.55, 1.0) * pow(1.0 - ndv, 5.0) * 1.6, 1.0);' + TAIL + '}',
-  }));
-  const group = new THREE.Group(); group.add(earth, atmo);
-  return { group, uSun: earth.material.uniforms.uSun };
-}
-
 export class Ending {
-  constructor({ scene, camera, probe, hud, stars, sunDir }) {
-    this.scene = scene; this.camera = camera; this.probe = probe; this.hud = hud; this.stars = stars; this.sunDir = sunDir;
+  constructor({ scene, camera, probe, hud, stars, sunDir, ast }) {
+    this.scene = scene; this.camera = camera; this.probe = probe; this.hud = hud; this.stars = stars; this.sunDir = sunDir; this.ast = ast;
     this.active = false; this.stage = ''; this.t = 0; this.tB = 0; this.sceneS = null; this.sceneB = null;
     this.capB = null; this.cap = null; this.probeC = null; this.detached = false; this.faded = false; this.toast2 = false;
     this.wide = new THREE.Vector3(); this.camFrom = new THREE.Vector3(); this.qFrom = new THREE.Quaternion(); this.fovFrom = 48;
+    // 地球方向：与主场景里那颗「暗淡蓝点」完全一致 —— 采样时看到的那颗蓝点，就是最后飞向的那颗地球
+    this.toEarth = earthDirFromSun(sunDir);
+    // 远离小行星 / 飞向地球（主场景，探测器位姿由这里接管）
+    this.shot = 0; this.tShot = 0; this.p0 = new THREE.Vector3(); this.q0 = new THREE.Quaternion();
+    this.dirA = new THREE.Vector3(); this.sideA = new THREE.Vector3(); this.upA = new THREE.Vector3();
+    this.dirB = new THREE.Vector3(); this.sideB = new THREE.Vector3(); this.upB = new THREE.Vector3();
     // 分离场景（地球为背景）
-    this.toEarth = new THREE.Vector3(); this.viewS = new THREE.Vector3(); this.camS = new THREE.Vector3(); this.axisS = new THREE.Vector3();
-    this.spinAxis = new THREE.Vector3(); this.capHome = new THREE.Vector3(); this.rotS = new THREE.Vector3(); this.earthS = null; this.starsS = null;
+    this.viewS = new THREE.Vector3(); this.camS = new THREE.Vector3(); this.axisS = new THREE.Vector3();
+    this.spinAxis = new THREE.Vector3(); this.capHome = new THREE.Vector3(); this.earthS = null; this.starsS = null; this.flash = null; this.flashT = 9;
     // 再入场景
-    this.dirB = new THREE.Vector3(); this.sideB = new THREE.Vector3(); this.rotAxis = new THREE.Vector3(); this.earthB = null; this.sunB = new THREE.Vector3();
+    this.dirB2 = new THREE.Vector3(); this.sideB2 = new THREE.Vector3(); this.rotAxis = new THREE.Vector3(); this.earthB = null; this.sunB = new THREE.Vector3();
   }
 
   // 重新开始任务时清场（分离场景里的探测器 / 返回舱都是克隆体，直接丢弃即可）
   reset() {
     if (this.probeC) { this.probeC.removeFromParent(); this.probeC = null; }
     if (this.cap) { this.cap.removeFromParent(); this.cap = null; }
+    if (this.flash) { this.flash.removeFromParent(); this.flash = null; }
     this.active = false; this.stage = '';
   }
 
@@ -83,6 +68,24 @@ export class Ending {
     this.hud.fade(0);
   }
 
+  // ── 远离小行星 / 飞向地球：两段镜头，都在主场景里 ──
+  enterDepart() {
+    this.stage = 'depart'; this.t = 0; this.shot = 0; this.tShot = 0; this.faded = false;
+    this.p0.copy(this.probe.group.position); this.q0.copy(this.probe.group.quaternion);
+    // 镜头一的飞离方向：朝太阳一侧（略偏向地球）。相机在太阳一侧回望，探测器的受光面正对相机、小行星在它身后。
+    // 【为什么不是直接朝地球飞】地球在太阳的另一侧（相位角 35°），沿地球方向飞离的话相机回望时正好逆光，
+    // 探测器只剩一个黑影；朝太阳一侧飞离，镜头一有受光面、镜头二再转向地球。
+    this.dirA.copy(this.sunDir).addScaledVector(this.toEarth, 0.3).normalize();
+    this.sideA.crossVectors(this.dirA, UP).normalize();
+    this.upA.crossVectors(this.sideA, this.dirA).normalize();
+    // 镜头二：机头对准地球，离子推力器在机尾；相机在探测器后方，地球是远处的一颗小蓝点
+    this.dirB.copy(this.toEarth);
+    this.sideB.crossVectors(this.dirB, UP).normalize();
+    this.upB.crossVectors(this.sideB, this.dirB).normalize();
+    this.hud.fade(0);
+    this.hud.toast('离开小行星', '离子电推进 · 飞离 2016 HO3');
+  }
+
   // ── 分离场景：以地球为背景，探测器在前景 ──
   enterSeparation() {
     this.stage = 'sep'; this.t = 0; this.faded = false; this.detached = false;
@@ -95,24 +98,29 @@ export class Ending {
     const s = this.sceneS = new THREE.Scene();
     this.starsS = this.stars.clone(); s.add(this.starsS);
     const S = this.sunDir;
-    // 地球摆在太阳的另一侧（相位角约 35°）：从探测器看过去是一轮近乎满相的蓝色地球，而不是一弯月牙
-    const side = new THREE.Vector3().crossVectors(S, UP).normalize();
-    this.toEarth.copy(S).multiplyScalar(-1).addScaledVector(side, 0.7).normalize();
-    const R = 1000;
-    this.earthS = makeEarth(R, S);
-    this.earthS.group.position.copy(this.toEarth).multiplyScalar(1500);          // 视半径约 42°：地球占掉大半个画面
+    // 地球：按真实距离算视直径。CONFIG.ending.sepEarthDistKm = 2.3 万公里 → 视直径约 31°，
+    // 在 40° 视场里是一颗占画面三分之一强的大圆盘 —— 真实的舱器分离画面就是这样，地球就在身后。
+    // 近景（detail: 1）才叠高频细节，否则 31° 的圆面只有 88 个纹素宽，糊成一片。
+    const D = 1500, ang = earthAngularDeg(CONFIG.ending.sepEarthDistKm);
+    this.earthS = makeEarth(D * Math.tan(ang * DEG / 2), { sunW: S, atmo: 1.03, detail: 1, seg: 128 });
+    this.earthS.group.position.copy(this.toEarth).multiplyScalar(D);
     s.add(this.earthS.group);
-    this.rotS.set(0.25, 1, 0.1).normalize();                                     // 地球缓慢自转（云层横向滑过）
-    // 视线：从太阳一侧看向地球 —— 太阳在相机后上方约 55°，探测器的受光面正好朝向相机
-    const sp = S.clone().addScaledVector(this.toEarth, -S.dot(this.toEarth)).normalize();
-    this.viewS.copy(this.toEarth).multiplyScalar(Math.cos(20 * DEG)).addScaledVector(sp, Math.sin(20 * DEG)).normalize();
+    // 视线：把地球放在画面左上（圆盘半径 15.5°，中心偏左 12°、偏上 5° → 左上大半个地球，右侧留给探测器和返回舱）；
+    // 太阳在相机后方（地球相位角 35°，近乎满相），探测器的受光面朝向相机。
+    // 做法：把视线从「正对地球」往屏幕右下偏（地球方向上的屏幕右 er / 屏幕上 eu）。
+    const er = new THREE.Vector3().crossVectors(this.toEarth, UP).normalize();
+    const eu = new THREE.Vector3().crossVectors(er, this.toEarth).normalize();
+    this.viewS.copy(this.toEarth).addScaledVector(er, Math.tan(12 * DEG)).addScaledVector(eu, -Math.tan(5 * DEG)).normalize();
     // 返回舱所在的 +Z 面：朝向画面右侧并略微转向相机，分离过程看得见
     const right = new THREE.Vector3().crossVectors(this.viewS, UP).normalize();
     this.axisS.copy(right).multiplyScalar(0.9).addScaledVector(this.viewS, -0.44).normalize();
-    this.camS.copy(this.viewS).multiplyScalar(-12.5).addScaledVector(UP, 1.0);
+    this.camS.copy(this.viewS).multiplyScalar(-19).addScaledVector(UP, 1.5);
     const sunL = new THREE.DirectionalLight(CONFIG.render.sunColor, CONFIG.render.sunIntensity);
     sunL.position.copy(S).multiplyScalar(100); s.add(sunL);
     s.add(new THREE.AmbientLight(0xffffff, CONFIG.render.ambient));
+    // 分离瞬间的闪光（加色精灵，0.6 s 内熄灭）
+    this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: makeGlowSprite(128), color: new THREE.Color(2.0, 2.2, 2.6), opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    s.add(this.flash);
   }
 
   // 把探测器克隆进分离场景（返回舱单独摘出来交给动画）
@@ -131,13 +139,15 @@ export class Ending {
     cap.position.applyQuaternion(g.quaternion); cap.quaternion.premultiply(g.quaternion);
     g.remove(cap); s.add(cap);
     this.cap = cap;
+    this.flashT = 9;
   }
 
   detach() {
     this.detached = true;
     this.capHome.copy(this.cap.position);
     this.spinAxis.set(0.4, 0.3, 0.1).normalize();
-    this.hud.toast('返回舱分离', '样品容器已封装 · 飞向地球');
+    this.flashT = 0;
+    this.hud.toast('返回舱分离', '距地球 ' + (CONFIG.ending.sepEarthDistKm / 1e4).toFixed(1) + ' 万公里 · 样品容器已封装');
   }
 
   update(dt) {
@@ -154,7 +164,45 @@ export class Ending {
       cam.quaternion.slerpQuaternions(this.qFrom, _q, k);
       cam.fov = lerp(this.fovFrom, 38, k); cam.updateProjectionMatrix();
       if (t > 0.4 && !this.faded) { this.faded = true; hud.fade(1); }
-      if (t >= 1.5) this.enterSeparation();
+      if (t >= 1.5) this.enterDepart();
+      return false;
+    }
+    if (this.stage === 'depart') {
+      this.t += dt; this.tShot += dt;
+      const P = this.probe.group, half = CONFIG.ending.departDur / 2, t = this.tShot;
+      if (this.shot === 0) {
+        // ── 镜头一 · 远离小行星 ──
+        // 距离按指数增长（延时摄影式的加速）：小行星在 4 秒里从 40 m 外缩到几百米外。
+        const s = 40 * (Math.exp(0.72 * t) - 1);
+        P.position.copy(this.p0).addScaledVector(this.dirA, s);
+        // 姿态：机头（+Z）转向飞离方向，1.4 s 内从当前姿态转过去
+        _z.copy(this.dirA); _x.crossVectors(UP, _z).normalize(); _y.crossVectors(_z, _x);
+        _q.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+        P.quaternion.slerpQuaternions(this.q0, _q, smoothstep(0, 1.4, t));
+        // 相机：在探测器前方（太阳一侧）回望并缓慢靠近 —— 受光面朝相机，小行星在它身后
+        const k = smoothstep(0, half, t);
+        _a.copy(P.position).addScaledVector(this.dirA, 30 - 8 * k).addScaledVector(this.sideA, 10 - 3 * k).addScaledVector(this.upA, 6 - 2 * k);
+        _v.copy(P.position).addScaledVector(this.dirA, -6);
+        _m.lookAt(_a, _v, UP); _q.setFromRotationMatrix(_m);
+        cam.position.copy(_a); cam.quaternion.copy(_q); cam.fov = 40; cam.updateProjectionMatrix();
+        this.ast.setLOD(P.position.length() > 140);
+        if (t > half - 0.7 && !this.faded) { this.faded = true; hud.fade(1); }
+        if (t >= half) { this.shot = 1; this.tShot = 0; this.faded = false; hud.fade(0); hud.toast('飞向地球', '距地球约 ' + Math.round(CONFIG.earth.distKm / 1e4) + ' 万公里'); }
+      } else {
+        // ── 镜头二 · 飞向地球 ──
+        // 探测器已经离开小行星（它在相机背后），机头对准地球；相机在机尾后方：离子推力器的蓝光在前景，地球是远处的一颗小蓝点。
+        P.position.copy(this.dirB).multiplyScalar(600 + 13 * t * t);
+        _z.copy(this.dirB); _x.crossVectors(UP, _z).normalize(); _y.crossVectors(_z, _x);
+        P.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+        const k = smoothstep(0, half, t);
+        _a.copy(P.position).addScaledVector(this.dirB, -(32 - 6 * k)).addScaledVector(this.sideB, 9 - 2 * k).addScaledVector(this.upB, 5 - 1.5 * k);
+        _v.copy(P.position).addScaledVector(this.dirB, 120);
+        _m.lookAt(_a, _v, UP); _q.setFromRotationMatrix(_m);
+        cam.position.copy(_a); cam.quaternion.copy(_q); cam.fov = 40; cam.updateProjectionMatrix();
+        this.ast.setLOD(true);
+        if (t > half - 0.7 && !this.faded) { this.faded = true; hud.fade(1); }
+        if (t >= half) this.enterSeparation();
+      }
       return false;
     }
     if (this.stage === 'sep') {
@@ -168,6 +216,14 @@ export class Ending {
         this.cap.rotateOnWorldAxis(this.spinAxis, 0.3 * dt);
         pp.addScaledVector(this.axisS, -0.1 * dt);                 // 探测器反向缓慢退开（离子推进）
       }
+      // 分离闪光：跟着返回舱，0.6 s 内熄灭
+      if (this.flashT < 0.6) {
+        this.flashT += dt;
+        const k = clamp(this.flashT / 0.6, 0, 1);
+        this.flash.position.copy(this.cap.position);
+        this.flash.material.opacity = (1 - k) * (1 - k);
+        this.flash.scale.setScalar(0.7 + 3.0 * k);
+      } else if (this.flash.material.opacity !== 0) this.flash.material.opacity = 0;
       // 相机：缓慢前推，视线从探测器跟到返回舱
       const k = smoothstep(0, 7.4, t), k2 = smoothstep(2.2, 6.0, t);
       _a.copy(this.camS).addScaledVector(this.viewS, 2.4 * k);
@@ -177,8 +233,7 @@ export class Ending {
       cam.position.copy(_a); cam.quaternion.copy(_q);
       cam.fov = 40; cam.updateProjectionMatrix();
       this.starsS.position.copy(cam.position);
-      this.earthS.group.rotateOnWorldAxis(this.rotS, dt * 0.012);
-      this.earthS.uSun.value.copy(this.sunDir).applyQuaternion(_qi.copy(this.earthS.group.quaternion).invert());
+      this.earthS.spin(dt, 0.02, 0.035);
       if (t > 6.6 && !this.faded) { this.faded = true; hud.fade(1); }
       if (t >= 7.6) this.enterReentry();
       return false;
@@ -186,8 +241,7 @@ export class Ending {
     // ── 再入场景 ──
     this.tB += dt;
     const t = this.tB, k = clamp(t / 7.6, 0, 1), h = this.capHolder;
-    this.earthB.group.rotateOnWorldAxis(this.rotAxis, dt * 0.02);      // 地表在脚下掠过
-    this.earthB.uSun.value.copy(this.sunB).applyQuaternion(_qi.copy(this.earthB.group.quaternion).invert());
+    this.earthB.spin(dt, 0.02, 0.03, this.rotAxis);                 // 地表在脚下掠过，云层相对地表再漂一点
     h.position.set((Math.random() - 0.5) * 0.03, (Math.random() - 0.5) * 0.03, (Math.random() - 0.5) * 0.03);
     const P = this.sparks, n = P.n;
     for (let i = 0; i < n; i++) {
@@ -206,9 +260,9 @@ export class Ending {
     this.core.material.uniforms.uGain.value = 1.0 * fl; this.sheath.material.uniforms.uGain.value = 0.8 * fl;
     this.glow.scale.setScalar(4.6 * fl);
     // 相机：侧前方回望返回舱，尾迹伸向远处；缓慢横移
-    cam.position.copy(this.dirB).multiplyScalar(5 - 1.5 * k).addScaledVector(this.sideB, 6 + 1.2 * k).addScaledVector(UP, 1.2 + 0.5 * k);
+    cam.position.copy(this.dirB2).multiplyScalar(5 - 1.5 * k).addScaledVector(this.sideB2, 6 + 1.2 * k).addScaledVector(UP, 1.2 + 0.5 * k);
     cam.up.copy(UP);
-    cam.lookAt(_v.copy(this.dirB).multiplyScalar(-2.5).addScaledVector(UP, -0.9));
+    cam.lookAt(_v.copy(this.dirB2).multiplyScalar(-2.5).addScaledVector(UP, -2.2));
     cam.fov = 42; cam.updateProjectionMatrix();
     this.starsB.position.copy(cam.position);
     if (t > 3.8 && !this.toast2) { this.toast2 = true; hud.toast('返回舱', '预计 2027 年底着陆'); }
@@ -229,17 +283,24 @@ export class Ending {
     this.starsB = this.stars.clone(); s.add(this.starsB);
     const R = 1000;
     this.sunB.set(0.55, 0.3, 0.78).normalize();
-    this.earthB = makeEarth(R, this.sunB);
-    this.earthB.group.position.set(0, -(R + 16), 0); s.add(this.earthB.group);
+    // 高度 60、镜头再往下压一点：贴着地平线看（原来的 16）时，画面里只有地平线附近 1–2° 弧长的一条地表，
+    // 贴图被放大到整屏只有一个纹素 —— 地球看着就是一块纯色。抬高并压低视线后，下方四成画面是地表，云和陆地才看得见。
+    // 大气壳只到 1.012R：相机在 1.06R 处，壳再大一点镜头就钻进去了（会整屏发蓝）。
+    this.earthB = makeEarth(R, { sunW: this.sunB, atmo: 1.012, detail: 1 });
+    this.earthB.group.position.set(0, -(R + 60), 0);
+    // 绕 X 轴转 90°：相机在小行星场景里是从地球「头顶」往下看的，而那个头顶正好是等距柱状贴图的极点 ——
+    // 经线在那里汇聚成一点，高频细节会拉成放射状条纹。转过来之后镜头看到的是赤道一带，纹理最密、也没有极点收缩。
+    this.earthB.group.rotation.x = Math.PI / 2;
+    s.add(this.earthB.group);
 
     // 飞行方向：略向下俯冲；返回舱的大底（局部 −Y）迎着气流
-    this.dirB.set(-0.9, -0.25, -0.35).normalize();
-    this.sideB.crossVectors(UP, this.dirB).normalize();
-    this.rotAxis.crossVectors(this.dirB, UP).normalize();
+    this.dirB2.set(-0.9, -0.25, -0.35).normalize();
+    this.sideB2.crossVectors(UP, this.dirB2).normalize();
+    this.rotAxis.crossVectors(this.dirB2, UP).normalize();
     const h = this.capHolder = new THREE.Group();
     this.capB.position.set(0, 0, 0); this.capB.quaternion.identity(); this.capB.scale.setScalar(1);
     h.add(this.capB);
-    h.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), this.dirB);
+    h.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), this.dirB2);
     s.add(h);
     const sunL = new THREE.DirectionalLight(0xfff3e2, 4); sunL.position.copy(this.sunB).multiplyScalar(100); s.add(sunL);
     const pl = new THREE.PointLight(0xffd2b0, 60, 14, 2); pl.position.set(0, -0.7, 0); h.add(pl);

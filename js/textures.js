@@ -400,30 +400,78 @@ export function makeGlowSprite(N = 128) {
   return t;
 }
 
-// ───────────────────────── 地球（再入段远景用，等距柱状投影，全程序化） ─────────────────────────
-export function makeEarthTexture(W = 1024, Hh = 512, seed = 77) {
-  const c = makeCanvas(W, Hh), g = c.getContext('2d');
-  const img = g.createImageData(W, Hh), d = img.data;
+// ───────────────────────── 地球（等距柱状投影，全程序化） ─────────────────────────
+// 返回同一 UV 空间下的两张贴图：
+//   base  rgb = 地表反照率（陆 / 海 / 冰，sRGB），a = 海洋掩码（着色器用它做镜面高光）
+//   cloud r = 云量，g = 夜侧城市灯光，b = 云层厚度
+// 【陷阱】不能用 CanvasTexture：Canvas 2D 的 backing store 是预乘 alpha 的，海洋掩码为 0 的像素（陆地）
+// 颜色会被乘成 0，贴图一采样就变成一片黑。改用 DataTexture，alpha 通道原样上传。
+// 云与灯光只需要低频信息，用一半分辨率生成，省掉一半噪声计算。
+export function makeEarthTextures(W = 1024, Hh = 512, seed = 77) {
+  const db = new Uint8Array(W * Hh * 4);
   for (let y = 0; y < Hh; y++) {
-    const lat = (0.5 - y / Hh) * Math.PI, cl = Math.cos(lat), sl = Math.sin(lat);
+    const lat = (0.5 - (y + 0.5) / Hh) * Math.PI, cl = Math.cos(lat), sl = Math.sin(lat);
     for (let x = 0; x < W; x++) {
-      const lon = (x / W) * Math.PI * 2;
+      const lon = ((x + 0.5) / W) * Math.PI * 2;
       const px = cl * Math.cos(lon), py = sl, pz = cl * Math.sin(lon);
-      const e = fbm3(px * 1.7, py * 1.7, pz * 1.7, 6, seed);
-      const cd = fbm3(px * 3.2 + 9, py * 3.2, pz * 3.2, 5, seed + 3);
-      let r, gg, b;
-      if (e > 0.06) { const t = smoothstep(0.06, 0.4, e); r = lerp(58, 122, t); gg = lerp(74, 104, t); b = lerp(42, 70, t); }
-      else { const t = smoothstep(-0.5, 0.06, e); r = lerp(6, 18, t); gg = lerp(28, 62, t); b = lerp(72, 118, t); }
-      const ice = smoothstep(0.82, 0.93, Math.abs(sl) + 0.08 * e);
-      r = lerp(r, 235, ice); gg = lerp(gg, 238, ice); b = lerp(b, 242, ice);
-      const cloud = smoothstep(0.02, 0.42, cd) * 0.92;
+      const e = fbm3(px * 1.7, py * 1.7, pz * 1.7, 5, seed);                    // 大陆 / 海洋
+      const m = fbm3(px * 4.3 + 3.3, py * 4.3, pz * 4.3, 3, seed + 11);         // 干 / 湿（植被）
+      let r, gg, b, ocean;
+      if (e > 0.05) {
+        const v = smoothstep(-0.22, 0.28, m), t = smoothstep(0.05, 0.42, e);    // 植被 / 海拔
+        r = lerp(lerp(176, 44, v), 122, t); gg = lerp(lerp(150, 84, v), 106, t); b = lerp(lerp(106, 48, v), 90, t);
+        ocean = 0;
+      } else {
+        const t = smoothstep(-0.42, 0.05, e);                                    // 浅海
+        r = lerp(4, 20, t); gg = lerp(22, 68, t); b = lerp(62, 120, t);
+        ocean = 255;
+      }
+      const ice = smoothstep(0.80, 0.92, Math.abs(sl) + 0.08 * e);              // 极冠
       const o = (y * W + x) * 4;
-      d[o] = lerp(r, 246, cloud); d[o + 1] = lerp(gg, 247, cloud); d[o + 2] = lerp(b, 250, cloud); d[o + 3] = 255;
+      db[o] = lerp(r, 236, ice); db[o + 1] = lerp(gg, 240, ice); db[o + 2] = lerp(b, 246, ice); db[o + 3] = ocean * (1 - ice);
     }
   }
-  g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8;
-  return t;
+  const base = new THREE.DataTexture(db, W, Hh, THREE.RGBAFormat);
+  base.colorSpace = THREE.SRGBColorSpace; base.wrapS = THREE.RepeatWrapping;
+  base.magFilter = THREE.LinearFilter; base.minFilter = THREE.LinearMipmapLinearFilter; base.generateMipmaps = true;
+  base.anisotropy = 16; base.needsUpdate = true;
+
+  const W2 = W >> 1, H2 = Hh >> 1, dc = new Uint8Array(W2 * H2 * 4);
+  for (let y = 0; y < H2; y++) {
+    const lat = (0.5 - (y + 0.5) / H2) * Math.PI, cl = Math.cos(lat), sl = Math.sin(lat);
+    for (let x = 0; x < W2; x++) {
+      const lon = ((x + 0.5) / W2) * Math.PI * 2;
+      const px = cl * Math.cos(lon), py = sl, pz = cl * Math.sin(lon);
+      // 域扭曲：让云带带一点旋涡，而不是各向同性的斑点
+      const wx = fbm3(px * 2.1 + 5.1, py * 2.1, pz * 2.1, 2, seed + 5), wy = fbm3(px * 2.1, py * 2.1 + 7.7, pz * 2.1, 2, seed + 6);
+      const c1 = fbm3(px * 3.1 + wx * 1.1, py * 3.9 + wy * 0.6, pz * 3.1 + wx * 1.1, 5, seed + 3);
+      const band = 0.16 * Math.cos(lat * 3.0) - 0.05;                           // 赤道辐合带多云、副热带少云
+      const cloud = smoothstep(0.02, 0.42, c1 + band);
+      // 城市灯光：只在陆地上、且是稀疏的亮点
+      const e = fbm3(px * 1.7, py * 1.7, pz * 1.7, 3, seed);
+      const land = smoothstep(0.05, 0.12, e) * (1 - smoothstep(0.70, 0.82, Math.abs(sl)));
+      const city = land * smoothstep(0.32, 0.68, fbm3(px * 26, py * 26, pz * 26, 2, seed + 21));
+      const o = (y * W2 + x) * 4;
+      dc[o] = Math.round(cloud * 255); dc[o + 1] = Math.round(clamp(city, 0, 1) * 255); dc[o + 2] = Math.round(cloud * cloud * 255); dc[o + 3] = 255;
+    }
+  }
+  const cloud = new THREE.DataTexture(dc, W2, H2, THREE.RGBAFormat);
+  cloud.wrapS = THREE.RepeatWrapping;
+  cloud.magFilter = THREE.LinearFilter; cloud.minFilter = THREE.LinearMipmapLinearFilter; cloud.generateMipmaps = true;
+  cloud.anisotropy = 16; cloud.needsUpdate = true;
+  // 同一份数据再上传两张不带 mipmap 的版本，专供近景（再入）采样。
+  // 【陷阱 1】掠射角下 mipmap 会按最大导数选层级，细节层直接被平均成一个常数 —— 再入镜头贴着地平线看，
+  //           负的 mip 偏置也救不回来，只能干脆不要 mipmap（近景本来就不需要它，远处也用不到这两张图）。
+  // 【陷阱 2】按高频率采样时 V 方向也必须 Repeat：DataTexture 的 wrapT 默认是 ClampToEdge，
+  //           乘 6 之后的 v 全部被夹到极区那一行（云量为 0）—— 表现就是细节层一片黑。
+  const baseDetail = new THREE.DataTexture(db, W, Hh, THREE.RGBAFormat);
+  baseDetail.colorSpace = THREE.SRGBColorSpace; baseDetail.wrapS = baseDetail.wrapT = THREE.RepeatWrapping;
+  baseDetail.magFilter = THREE.LinearFilter; baseDetail.minFilter = THREE.LinearFilter; baseDetail.generateMipmaps = false;
+  baseDetail.needsUpdate = true;
+  const detail = new THREE.DataTexture(dc, W2, H2, THREE.RGBAFormat);
+  detail.wrapS = detail.wrapT = THREE.RepeatWrapping;
+  detail.magFilter = THREE.LinearFilter; detail.minFilter = THREE.LinearFilter; detail.generateMipmaps = false;
+  detail.needsUpdate = true;
+  return { base, cloud, baseDetail, detail };
 }
 

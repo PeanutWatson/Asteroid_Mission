@@ -15,7 +15,9 @@ const KEYS = [
   ['V', '切换视角（第三人称 / 第一人称 / 导航相机）'], ['C', '视角复位'],
   ['1 / 2 / 3', '多光谱相机 / 探测雷达 / 热辐射谱仪'], ['N', '工作灯 开 / 关'],
   ['Enter', '进入下降阶段'], ['P / Esc', '暂停'],
-  ['Q', '自动驾驶 接通 / 断开（按住任意飞行键即接管）'], ['[ / ]', '时间加速 8× / 16× / 32×'],
+  ['Q', '自动驾驶 接通 / 断开（按住任意飞行键即接管）'],
+  ['[ / ]', '时间加速 ×1 / ×2 / ×4 / ×8 / ×16 / ×32'],
+  ['Y', '速度保持 开 / 关（按住平移键给目标速度，松手自动刹停）'],
   ['Tab', '简洁 / 完整视图（展开 / 收起左右数据栏）'], ['H', '控制说明'], ['鼠标右键拖动', '环绕观察探测器'],
   ['滚轮', '缩放'], ['方向键', '与 I K J L 等效（姿态）'],
 ];
@@ -28,7 +30,7 @@ const IDS = ['modeChip', 'worldFirst', 'met', 'fAlt', 'fVz', 'fVe', 'fVn', 'fV',
   'steps', 'center', 'gStatus', 'gAction', 'gKeys', 'gProg', 'gProgText', 'gProgBar', 'gWarn',
   'event', 'eventLine', 'eventText', 'logItems', 'detail', 'gripL', 'gripR',
   'topbar', 'bottom', 'probeHud', 'siteLabel', 'toast', 'inst', 'instName', 'instInfo', 'instScale', 'instL0', 'instL1', 'instBar', 'navTc', 'navFt', 'noise', 'start', 'help', 'pause', 'end', 'endBody', 'fade', 'boot',
-  'btnSilence', 'btnQuality', 'speedChip', 'apChip'];
+  'btnSilence', 'btnQuality', 'speedChip', 'apChip', 'holdChip', 'phBrake'];
 
 export class Hud {
   constructor() {
@@ -297,6 +299,20 @@ export class Hud {
       el.className = 'phr' + (warn ? ' warn' : '');
       el.innerHTML = '<small>' + label + '</small><b>' + vals[i] + '</b>' + (lim ? '<em>' + esc(lim) + '</em>' : '');
       this.phSize = null;                                     // 文字变了，列的尺寸要重测
+    }
+    // 刹车点提示：剩余高度 ≤ 刹车距离（v²/2a，a = RCS 加速度）时提醒「现在减速」；快到点时先给「余 X m」预警。
+    // 只在激光有回波、正在下降、还没降到悬停高度时出现；速度保持接通时把「现在减速」换成「现在松手」（松手即自动刹停）。
+    const aRcs = CONFIG.propulsion.rcsForce / CONFIG.probe.mass;
+    const rem = m.alt - ms.hoverAltFor(), vd = Math.max(0, m.vz), dB = vd * vd / (2 * aRcs);   // vz 正 = 下降（measure()）
+    const bk = !m.hit || vd < 1e-3 || rem <= 0 ? '' : rem <= dB ? 'now' : rem <= dB * 1.6 + 0.2 ? 'soon' : '';
+    const bkSig = bk + '|' + (bk ? fmt(rem, 2) + '|' + fmt(dB, 2) + '|' + (ms.hold ? 1 : 0) : '');
+    if (this.tc.get('phBrake') !== bkSig) {
+      this.tc.set('phBrake', bkSig);
+      const el = this.el.phBrake;
+      el.className = 'phr brake' + (bk ? ' on ' + bk : '');
+      el.innerHTML = bk === 'now' ? '<small>刹车点</small><b>' + (ms.hold ? '现在松手' : '现在减速') + '</b><em>余 ' + fmt(rem, 2) + ' m · 需 ' + fmt(dB, 2) + ' m</em>'
+        : bk === 'soon' ? '<small>刹车点</small><b>余 ' + fmt(rem - dB, 2) + ' m</b><em>需 ' + fmt(dB, 2) + ' m</em>' : '';
+      this.phSize = null;
     }
   }
 

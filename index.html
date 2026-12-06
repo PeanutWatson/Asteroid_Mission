@@ -139,23 +139,19 @@ kbd { font: inherit; font-weight: 600; color: #fff; padding: 0 0.45em; border: 1
   text-shadow: 0 0 0.4em rgba(0, 0, 0, 0.92), 0 0 0.14em rgba(0, 0, 0, 0.92); }
 .phc.flip { border-left: none; border-right: 1px solid var(--w3); padding: 0.1em 0.75em 0.1em 0; }
 .phr { display: contents; }
+/* 每行三格必须显式指定列：某一格缺席（比如没有限值）时，网格自动放置会让后面几行整体左移一列 */
+.phr > small { grid-column: 1; }
+.phr > b { grid-column: 2; }
+.phr > em { grid-column: 3; }
 .phc small { font-size: 0.78em; letter-spacing: 0.1em; color: var(--w2); }
 .phc b { text-align: right; font-size: 1.25em; font-weight: 600; color: var(--w1); font-family: var(--f-val); font-variant-numeric: tabular-nums; }
 .phc em { font-style: normal; font-size: 0.78em; color: var(--w3); font-family: var(--f-val); }
 .phr.warn small, .phr.warn b { color: var(--warn); }
-.pl { position: absolute; left: 0; top: 0; height: 1px; background: var(--w3); transform-origin: 0 0; }
-
-/* ── 探测器悬浮 HUD：四个关键读数排成一列，贴在探测器旁边跟着它走（位置由 main.js 每帧给出） ──
-   朝向探测器的那一侧有一条 1px 竖线，竖线与探测器之间用一条 1px 引线连起来；右侧放不下时整列翻到左边 */
-#probeHud { position: absolute; left: 0; top: 0; width: 0; height: 0; }
-.phc { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; gap: 0.12em; padding: 0.1em 0 0.1em 0.75em;
-  border-left: 1px solid var(--w3); white-space: nowrap;
-  text-shadow: 0 0 0.4em rgba(0, 0, 0, 0.92), 0 0 0.14em rgba(0, 0, 0, 0.92); }
-.phc.flip { border-left: none; border-right: 1px solid var(--w3); padding: 0.1em 0.75em 0.1em 0; }
-.phr { display: flex; align-items: baseline; justify-content: space-between; gap: 1.2em; line-height: 1.3; }
-.phr small { font-size: 0.78em; letter-spacing: 0.1em; color: var(--w2); }
-.phr b { font-size: 1.25em; font-weight: 600; color: var(--w1); font-family: var(--f-val); font-variant-numeric: tabular-nums; }
-.phr.warn small, .phr.warn b { color: var(--warn); }
+/* 刹车点提示：只在激光有回波、正在下降、还没降到悬停高度时出现；占满整行三格 */
+.phr.brake { display: none; grid-column: 1 / -1; align-items: baseline; gap: 0.9em; margin-top: 0.15em; padding-top: 0.2em; border-top: 1px solid var(--hair); }
+.phr.brake.on { display: flex; }
+.phr.brake small { color: var(--acc); }
+.phr.brake.now small, .phr.brake.now b { color: var(--warn); }
 .pl { position: absolute; left: 0; top: 0; height: 1px; background: var(--w3); transform-origin: 0 0; }
 
 /* ── 底部：最新事件（点击展开最近 7 条）+ Tab 详情 + 帧率 ── */
@@ -281,6 +277,7 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
       <div class="phr"><small>下降率</small><b>—— m/s</b></div>
       <div class="phr"><small>水平偏差</small><b>—— m</b></div>
       <div class="phr"><small>相对速度</small><b>—— m/s</b></div>
+      <div class="phr brake" id="phBrake"></div>
     </div>
   </div>
 
@@ -367,6 +364,7 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
       <div id="logItems"></div>
       <div id="eventLine"><span class="tri">▸</span><span id="eventText"></span></div>
     </div>
+    <span id="holdChip" class="chip ghost click" title="速度保持辅助（Y）：按住平移键给目标速度，松手自动刹停"><kbd>Y</kbd>速度保持：关</span>
     <span id="detail" class="chip ghost click" title="切换简洁 / 完整视图（Tab）"><kbd>Tab</kbd>详情</span>
     <span id="fps"></span>
   </div>
@@ -379,8 +377,8 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
   <p>这是人类探测器第一次抵近 2016 HO3，也是国际上采样过的最小天体。任务目标：样品 ≥ 100 克 —— 只有附着采样能拿满。</p>
   <div class="btns"><button class="btn primary" id="btnStart">开始任务（巡航阶段 · 距 500 米）</button><button class="btn" id="btnQuick">快速开始（下降阶段 · 距 60 米）</button><button class="btn" id="btnDemo">自动演示（全程自动驾驶）</button></div>
   <div class="keys" id="keyTable"></div>
-  <p class="tip">松手后探测器会保持原速度继续漂移 —— 想停下来必须反向喷气。鼠标右键拖动环绕观察，滚轮缩放，鼠标左键点表面设采样点。</p>
-  <p class="tip">嫌慢：点顶栏「时间 ×8」或按 <b>]</b> 切到 16× / 32×。不想自己飞：按 <b>Q</b> 接通自动驾驶 —— 选好采样点（B）与采样模式（T），它会自己飞过去采样；按住任意飞行键随时接管。</p>
+  <p class="tip">松手后探测器会保持原速度继续漂移 —— 想停下来必须反向喷气；按 <b>Y</b> 打开「速度保持」就省掉反向喷气：按住平移键给目标速度，松手自动刹停。鼠标右键拖动环绕观察，滚轮缩放，鼠标左键点表面设采样点。</p>
+  <p class="tip">嫌快：点顶栏「时间 ×8」或按 <b>[</b> 降到 ×1 / ×2 / ×4 慢档，贴近地表手动对准更从容。不想自己飞：按 <b>Q</b> 接通自动驾驶 —— 选好采样点（B）与采样模式（T），它会自己飞过去采样；按住任意飞行键随时接管。</p>
 </div></div>
 
 <div id="help" class="overlay hidden"><div class="card">

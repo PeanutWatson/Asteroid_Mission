@@ -344,6 +344,7 @@ function frame(now) {
   }
   applySpeed();
   refreshAutoUi();
+  refreshHoldUi();
   input.update();
   if (state === 'play' || state === 'paused') {
     if (input.take('view')) setView((rig.view + 1) % 3);
@@ -360,6 +361,7 @@ function frame(now) {
   if (input.take('detail')) hud.toggleFull();                             // Tab：简洁 / 完整视图
 
   if (state === 'play' || state === 'ending' || (state === 'over' && mission.phase === 'failed')) {
+    mission.holdSuspended = autopilot.engaged;                    // 自动驾驶接通时速度保持让位（不抢它的虚拟按键）
     mission.step(dt, input);
     if (state === 'ending') probe.setThrust({ ion: true });
     syncScene(dt);
@@ -406,11 +408,12 @@ on('btnDemo', () => startDemo()); on('btnDemo2', () => startDemo()); on('btnDemo
 // 顶栏 / 采样点面板里的文字也能点：等价于按 T / B
 const pressKey = (a) => { if (state === 'play') input.pressed.add(a); };
 on('modeChip', () => pressKey('mode')); on('sName', () => pressKey('site')); on('siteId', () => pressKey('site'));
+on('holdChip', () => pressKey('hold'));
 input.onGesture = () => audio.unlock();
 
 // ── 时间加速档位（[ / ] 或顶栏）：改的是整体时间压缩 CONFIG.time.compression ──
 const SPEEDS = CONFIG.time.speeds;
-let speedIdx = 0, speedShown = '';
+let speedIdx = Math.max(0, SPEEDS.indexOf(CONFIG.time.compression)), speedShown = '';
 function setSpeed(i) {
   speedIdx = ((i % SPEEDS.length) + SPEEDS.length) % SPEEDS.length;
   applySpeed(true);
@@ -427,6 +430,11 @@ function refreshAutoUi() {
   const on = autopilot.engaged, txt = '自动驾驶：' + (on ? '开 · ' + (autopilot.info || '待命') : '关');
   hud.set('apChip', txt);
   hud.el.apChip.classList.toggle('on', on);
+}
+function refreshHoldUi() {
+  const on = mission.hold, sus = on && mission.holdSuspended;
+  hud.html('holdChip', '<kbd>Y</kbd>速度保持：' + (on ? (sus ? '开 · 让位' : '开') : '关'));
+  hud.el.holdChip.classList.toggle('on', on);
 }
 function toggleAuto() {
   if (state !== 'play' && state !== 'paused') return;

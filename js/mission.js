@@ -20,6 +20,18 @@ const _hw = new THREE.Vector3(), _pb = new THREE.Vector3();
 const UP_B = new THREE.Vector3(0, 1, 0);
 const _ro = { nx: 0, ny: 0, nz: 0, face: -1 };
 const _so = { nx: 0, ny: 0, nz: 0, face: -1 };
+
+// 速度保持辅助：速度误差 → 平移推力指令（比例控制 + 死区）。目标速度由玩家按键给出：按住平移键 = vHoriz / vVert，松手 = 0。
+// 参考系是「随小行星自转的参考系」（ω × r），所以目标速度为 0 时探测器会跟着地表一起转、相对速度趋于 0 —— 这正是自转匹配缺的另一半。
+function velocityHold(b, ast, input, c) {
+  const AS = CONFIG.assist, k = AS.kv / (CONFIG.propulsion.rcsForce / CONFIG.probe.mass);
+  _vs.crossVectors(ast.spinAxis, b.pos).multiplyScalar(ast.omega);          // 自转参考速度 ω × r
+  _vr.subVectors(b.vel, _vs).applyQuaternion(_tq.copy(b.quat).invert());     // 相对速度，转到机体坐标系
+  const ex = -input.move.x * AS.vHoriz - _vr.x, ey = input.move.y * AS.vVert - _vr.y, ez = input.move.z * AS.vHoriz - _vr.z;
+  c.tx = Math.abs(ex) < AS.band ? 0 : clamp(ex * k, -1, 1);
+  c.ty = Math.abs(ey) < AS.band ? 0 : clamp(ey * k, -1, 1);
+  c.tz = Math.abs(ez) < AS.band ? 0 : clamp(ez * k, -1, 1);
+}
 const MODES = ['touch', 'hover', 'anchor'];
 export const MODE_NAMES = { touch: '触碰采样', hover: '悬停采样', anchor: '附着采样' };
 export const PHASE_NAMES = { cruise: '巡航阶段', survey: '勘察阶段', descent: '下降阶段', sampling: '采样阶段', ascent: '复飞', return: '返回', done: '任务完成', failed: '任务失败' };
@@ -65,6 +77,7 @@ export class Mission {
     this.phase = quick ? 'descent' : 'cruise';
     this.mode = 'touch'; this.sub = null;
     this.auto = !!quick; this.ionOn = false;                     // 快速开始：已接通姿态匹配（M 可断开）
+    this.hold = false; this.holdSuspended = false;               // 速度保持辅助（Y）：默认关；自动驾驶接通时挂起（不抢它的虚拟按键）
     this.throttle = CONFIG.propulsion.mainThrottleDefault; this.lights = true; this.payload = 0;
     this.scanT = 0; this.scanInFov = false; this.fcV = 0; this.thV = 0;
     this.wingT = quick ? 1 : 0; this.wingTarget = 1;
@@ -227,6 +240,8 @@ export class Mission {
     if (manual && this.auto) { this.auto = false; this.note('手动姿态输入：自转匹配已断开', 'info'); }
     // M 键姿态匹配（对应真实任务的「自转匹配」）：只管姿态力矩，平移漂移仍由玩家手动抵消
     if (this.auto) attitudeControl(b, this.targetQ, _w.copy(this.ast.spinAxis).multiplyScalar(this.ast.omega), c);
+    // 速度保持辅助（Y 键，可选）：主发动机点火时让位（那是玩家要的大推力），贴近地表（着陆 / 接触）时也让位
+    if (this.hold && !this.holdSuspended && !input.main && (!this.m.hit || this.m.alt > CONFIG.assist.minAlt)) velocityHold(b, this.ast, input, c);
     c.main = input.main && b.fuel.chem > 0 ? this.throttle : 0;
     c.ion = this.ionOn && b.fuel.ion > 0;
     c.press = this.pressOn; c.drill = this.sub === 'drill'; c.gas = this.gasOn;
@@ -239,6 +254,11 @@ export class Mission {
     if (input.take('auto')) {
       this.auto = !this.auto;
       this.note(this.auto ? '姿态匹配已接通：采样轴对准采样点法向，角速度跟随自转' : '姿态匹配已断开', 'info');
+      this.audio.beep();
+    }
+    if (input.take('hold')) {
+      this.hold = !this.hold;
+      this.note(this.hold ? '速度保持已接通：按住平移键给目标速度，松手自动刹停' : '速度保持已断开：恢复纯手动（松手保持原速继续漂移）', 'info');
       this.audio.beep();
     }
     if (input.take('mode')) this.cycleMode();

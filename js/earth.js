@@ -1,5 +1,5 @@
 // 地球：程序化贴图（地表 / 云层 / 夜侧城市灯光）+ 晨昏线 + 海洋镜面高光 + 大气边缘辉光。
-// 主场景（1000 万公里外的真实尺度小圆面）、分离场景（远景）、再入场景（近景）共用同一套材质，
+// 主场景（4300 万公里外的真实尺度小圆面）、分离场景（远景）、再入场景（近景）共用同一套材质，
 // 差别只在半径、细分与 detail（近景才叠高频细节）。
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
@@ -18,7 +18,7 @@ export function earthDirFromSun(sunDir, phaseDeg = CONFIG.earth.phaseDeg) {
   return new THREE.Vector3().copy(sunDir).multiplyScalar(-Math.cos(phaseDeg * DEG)).addScaledVector(side, Math.sin(phaseDeg * DEG)).normalize();
 }
 
-// 距地球 distKm 处看到的地球视直径（°）：2·atan(R/D)。1000 万公里处约 0.073°。
+// 距地球 distKm 处看到的地球视直径（°）：2·atan(R/D)。4300 万公里处约 0.017°，2.3 万公里处约 31°。
 export function earthAngularDeg(distKm = CONFIG.earth.distKm) {
   return 2 * Math.atan(CONFIG.earth.radiusKm / distKm) / DEG;
 }

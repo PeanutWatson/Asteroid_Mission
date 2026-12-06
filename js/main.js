@@ -88,7 +88,7 @@ const sprite = (color, opacity, scale, dist, dir) => {
 };
 sprite(new THREE.Color(14, 13, 11.5), 1, 240, 3500, sunDir);                                             // 日面
 sprite(0xfff1dc, 0.085, 2600, 3400, sunDir);                                                           // 日冕辉光（极淡）
-// 地球：距小行星约 1000 万公里，真实视直径只有 0.073°（1080p、48° 视场下不到 2 像素）。
+// 地球：距小行星 4300 万公里（2026-12-05 采样当天的真实器地距离），真实视直径只有 0.017°（1080p、48° 视场下半个像素）。
 // 画面上按 CONFIG.earth.minAngularDeg 放大到「看得见、但依然只是远处一颗小蓝点」的圆面，并叠一层极淡的蓝色光晕；
 // 方向与结局演出共用（相对太阳相位角 35°，近乎满相），所以采样时看到的那颗蓝点，就是最后飞向的那颗地球。
 const earthDir = earthDirFromSun(sunDir);

@@ -187,7 +187,7 @@ export class Ending {
         cam.position.copy(_a); cam.quaternion.copy(_q); cam.fov = 40; cam.updateProjectionMatrix();
         this.ast.setLOD(P.position.length() > 140);
         if (t > half - 0.7 && !this.faded) { this.faded = true; hud.fade(1); }
-        if (t >= half) { this.shot = 1; this.tShot = 0; this.faded = false; hud.fade(0); hud.toast('飞向地球', '距地球约 ' + Math.round(CONFIG.earth.distKm / 1e4) + ' 万公里'); }
+        if (t >= half) { this.shot = 1; this.tShot = 0; this.faded = false; hud.fade(0); hud.toast('飞向地球', '距地球约 ' + Math.round(CONFIG.ending.departDistKm / 1e4) + ' 万公里'); }
       } else {
         // ── 镜头二 · 飞向地球 ──
         // 探测器已经离开小行星（它在相机背后），机头对准地球；相机在机尾后方：离子推力器的蓝光在前景，地球是远处的一颗小蓝点。

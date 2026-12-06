@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>天问二号 · 2016 HO3 采样模拟器</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {
+  --c: #4fe3ff; --c2: #b9f4ff; --dim: rgba(185, 244, 255, 0.62); --bg: rgba(3, 12, 20, 0.68); --line: rgba(79, 227, 255, 0.48);
+  --ok: #4dffb5; --warn: #ffb224; --bad: #ff5252;
+  --fs: clamp(11px, 0.66vw + 0.28vh, 15px);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--c2);
+  font: var(--fs)/1.5 "Cascadia Mono", Consolas, "Sarasa Mono SC", "Microsoft YaHei UI", "PingFang SC", "Noto Sans Mono CJK SC", monospace; }
+#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+#gl.nav { filter: grayscale(1) contrast(1.15) brightness(1.06); }
+#hud { position: fixed; inset: 0; pointer-events: none; user-select: none; -webkit-user-select: none; z-index: 16; }
+#hud.cine > *:not(#toast) { display: none; }
+.hidden { display: none !important; }
+
+/* ── 面板：半透明深色底 + 青色描边 + 四角标记 ── */
+.panel { position: relative; background: var(--bg); border: 1px solid var(--line); padding: 0.5em 0.75em 0.55em; box-shadow: inset 0 0 1.4em rgba(79, 227, 255, 0.05); }
+.panel::before, .panel::after { content: ""; position: absolute; width: 0.7em; height: 0.7em; border: 2px solid var(--c); }
+.panel::before { left: -1px; top: -1px; border-right: none; border-bottom: none; }
+.panel::after { right: -1px; bottom: -1px; border-left: none; border-top: none; }
+.panel h3 { margin: 0 0 0.35em; font-size: 0.92em; font-weight: 600; letter-spacing: 0.12em; color: var(--c); display: flex; justify-content: space-between; border-bottom: 1px solid rgba(79, 227, 255, 0.28); padding-bottom: 0.15em; }
+.panel h3 span:last-child { opacity: 0.55; font-weight: 400; }
+.row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.8em; white-space: nowrap; }
+.row .k { color: var(--dim); }
+.row .v { color: #f2ffff; font-variant-numeric: tabular-nums; }
+.v.bad { color: var(--bad); } .v.warn { color: var(--warn); } .v.ok { color: var(--ok); }
+.cap { font-size: 0.82em; color: var(--dim); margin-top: 0.2em; text-align: center; }
+
+#topbar { position: absolute; left: 0.8em; right: 0.8em; top: 0.6em; display: flex; justify-content: space-between; align-items: center; gap: 1em; padding: 0.3em 0.9em; }
+#topbar b { color: #fff; font-weight: 600; }
+#topbar .seg { display: flex; align-items: center; gap: 0.9em; white-space: nowrap; }
+.chip { padding: 0 0.7em; border: 1px solid var(--c); color: #fff; background: rgba(79, 227, 255, 0.2); }
+.chip.ghost { border-color: var(--line); background: transparent; color: var(--c2); }
+.chip.world { border-color: var(--warn); color: var(--warn); background: rgba(60, 38, 0, 0.5); }
+.chip.on { border-color: var(--ok); color: #fff; background: rgba(77, 255, 181, 0.22); }
+.click { pointer-events: auto; cursor: pointer; }
+.click:hover { background: rgba(79, 227, 255, 0.32); color: #fff; }
+
+#left { position: absolute; left: 0.8em; top: 3.7em; width: 17.6em; display: flex; flex-direction: column; gap: 0.5em; }
+#right { position: absolute; right: 0.8em; top: 3.7em; width: 18.6em; display: flex; flex-direction: column; gap: 0.5em; }
+#bottom { position: absolute; left: 0.8em; right: 0.8em; bottom: 0.6em; height: 11.6em; display: grid; grid-template-columns: 27em 1fr 25em; gap: 0.6em; }
+#bottom .panel { overflow: hidden; }
+#ball { display: block; margin: 0.35em auto 0; width: 9.6em; height: 9.6em; }
+
+.bar { display: grid; grid-template-columns: 6.4em 1fr 5.2em; align-items: center; gap: 0.5em; white-space: nowrap; }
+.bar label { color: var(--dim); }
+.bar span { text-align: right; color: #f2ffff; font-variant-numeric: tabular-nums; }
+.track { height: 0.72em; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.45); position: relative; }
+.track i { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: linear-gradient(90deg, #168fb0, var(--c)); }
+.track i.low { background: linear-gradient(90deg, #c2541a, var(--warn)); }
+.track i.on { background: linear-gradient(90deg, #c2541a, #ffd27a); }
+.rcs { display: inline-flex; gap: 0.25em; }
+.rcs i { width: 1.15em; height: 0.8em; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.4); }
+.rcs i.on { background: #fff; border-color: #fff; box-shadow: 0 0 0.5em var(--c); }
+.tabs { display: flex; gap: 0.35em; margin-bottom: 0.35em; }
+.tabs span { flex: 1; text-align: center; border: 1px solid var(--line); padding: 0.05em 0; color: var(--dim); }
+.tabs span.on { background: rgba(79, 227, 255, 0.24); color: #fff; border-color: var(--c); }
+#plCanvas { display: block; width: 100%; height: 8.4em; margin-top: 0.3em; border: 1px solid rgba(79, 227, 255, 0.25); background: rgba(0, 0, 0, 0.5); }
+
+#clItems div { display: flex; gap: 0.6em; line-height: 1.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#clItems .st-ok { color: var(--ok); }
+#clItems .st-todo { color: var(--dim); }
+#clItems .st-todo.active { color: #fff; background: rgba(79, 227, 255, 0.1); }
+#clItems .st-fail { color: var(--bad); text-decoration: line-through; }
+#clItems .bx { flex: none; width: 1.1em; }
+#clPrompt { margin-top: 0.3em; padding: 0.2em 0.7em; border-left: 3px solid var(--c); background: rgba(79, 227, 255, 0.1); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.6em; }
+#logItems div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.55; }
+.k-info { color: var(--c2); } .k-ok { color: var(--ok); } .k-warn { color: var(--warn); } .k-fail { color: var(--bad); }
+#keys .kline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.55; }
+#keys .kline b { color: #fff; font-weight: 600; }
+#keys .btns { display: flex; gap: 0.35em; margin-top: 0.3em; flex-wrap: wrap; }
+.btn { pointer-events: auto; cursor: pointer; font: inherit; color: var(--c2); background: rgba(79, 227, 255, 0.08); border: 1px solid var(--line); padding: 0.2em 0.8em; }
+.btn:hover { background: rgba(79, 227, 255, 0.26); color: #fff; }
+.btn.primary { background: rgba(79, 227, 255, 0.24); border-color: var(--c); color: #fff; }
+.btn.sm { padding: 0.05em 0.55em; font-size: 0.9em; }
+
+#warnings { position: absolute; top: 3.7em; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 0.25em; }
+.warnchip { padding: 0.05em 1em; border: 1px solid var(--warn); color: var(--warn); background: rgba(44, 26, 0, 0.78); animation: blink 0.9s steps(2) infinite; white-space: nowrap; }
+.warnchip.bad { border-color: var(--bad); color: #ffd0d0; background: rgba(70, 0, 0, 0.8); }
+@keyframes blink { 50% { opacity: 0.45; } }
+#siteLabel { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); padding: 0 0.6em; border: 1px solid var(--c); background: rgba(3, 12, 20, 0.78); color: #fff; white-space: nowrap; font-size: 0.9em; }
+#toast { position: absolute; left: 50%; top: 21%; transform: translateX(-50%); padding: 0.4em 1.4em; border: 1px solid var(--ok); background: rgba(0, 30, 18, 0.82); color: var(--ok); font-size: 1.45em; opacity: 0; transition: opacity 0.35s; white-space: nowrap; }
+#toast.show { opacity: 1; }
+#toast small { font-size: 0.6em; color: var(--c2); margin-right: 0.8em; }
+
+/* ── 视角特效：第一人称（舷窗边框 + 暗角 + 噪点）、导航相机（扫描线 + 十字准星 + 时间码） ── */
+.fx { position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s; }
+.vig { background: radial-gradient(ellipse at 50% 46%, transparent 50%, rgba(0, 0, 0, 0.55) 100%); }
+.vig::after { content: ""; position: absolute; inset: 1.1em 1.5em; border-radius: 2.6em;
+  box-shadow: inset 0 0 0 0.45em rgba(9, 11, 13, 0.94), inset 0 0 0 0.52em rgba(150, 162, 172, 0.38), 0 0 0 100vmax rgba(3, 4, 5, 0.97); }
+.noise { background-size: 160px 160px; animation: jitter 0.5s steps(5) infinite; mix-blend-mode: screen; }
+@keyframes jitter { 0% { background-position: 0 0; } 20% { background-position: -37px 51px; } 40% { background-position: 63px -22px; } 60% { background-position: -71px -44px; } 80% { background-position: 29px 67px; } 100% { background-position: 0 0; } }
+.scan { background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.26) 0 1px, transparent 1px 3px); }
+#hud.view-first .vig { opacity: 1; }
+#hud.view-first .noise { opacity: 0.07; }
+#hud.view-nav .scan { opacity: 1; }
+#hud.view-nav .noise { opacity: 0.2; }
+#navfx { position: absolute; inset: 0; display: none; color: #e8e8e8; }
+#hud.view-nav #navfx { display: block; }
+#navfx .xh, #navfx .xv { position: absolute; background: rgba(255, 255, 255, 0.42); }
+#navfx .xh { left: 0; right: 0; top: 50%; height: 1px; }
+#navfx .xv { top: 0; bottom: 0; left: 50%; width: 1px; }
+#navfx .bx { position: absolute; left: 50%; top: 50%; width: 9em; height: 9em; transform: translate(-50%, -50%); border: 1px solid rgba(255, 255, 255, 0.7); }
+#navfx .tick { position: absolute; left: 50%; top: 50%; width: 0.5em; height: 0.5em; transform: translate(-50%, -50%); border: 1px solid #fff; }
+#navfx .tc { position: absolute; left: 20em; top: 4.2em; background: rgba(0, 0, 0, 0.6); padding: 0 0.6em; }
+#navfx .lb { position: absolute; right: 21em; top: 4.2em; background: rgba(0, 0, 0, 0.6); padding: 0 0.6em; }
+#navfx .ft { position: absolute; left: 20em; bottom: 12.6em; background: rgba(0, 0, 0, 0.6); padding: 0 0.6em; }
+
+/* ── 载荷仪器界面覆盖层 ── */
+#inst { position: absolute; left: 19.4em; right: 20.4em; top: 4.4em; bottom: 12.9em; border: 1px solid rgba(79, 227, 255, 0.4); display: none; }
+#hud.payload #inst { display: block; }
+#inst .c { position: absolute; width: 1.6em; height: 1.6em; border: 2px solid var(--c); }
+#inst .c1 { left: -2px; top: -2px; border-right: none; border-bottom: none; } #inst .c2 { right: -2px; top: -2px; border-left: none; border-bottom: none; }
+#inst .c3 { left: -2px; bottom: -2px; border-right: none; border-top: none; } #inst .c4 { right: -2px; bottom: -2px; border-left: none; border-top: none; }
+#inst .ix, #inst .iy { position: absolute; background: rgba(79, 227, 255, 0.6); }
+#inst .ix { left: 50%; top: 0; bottom: 0; width: 1px; } #inst .iy { top: 50%; left: 0; right: 0; height: 1px; }
+#inst .rt { position: absolute; left: 50%; top: 50%; width: 3.4em; height: 3.4em; transform: translate(-50%, -50%); border: 1px solid var(--c); border-radius: 50%; }
+#inst .t1 { position: absolute; left: 0.7em; top: 0.35em; color: #fff; background: rgba(0, 0, 0, 0.5); padding: 0 0.5em; }
+#inst .t2 { position: absolute; right: 0.7em; top: 0.35em; color: var(--c2); background: rgba(0, 0, 0, 0.5); padding: 0 0.5em; }
+#inst .lg { position: absolute; left: 0.7em; right: 0.7em; bottom: 0.5em; display: flex; align-items: center; gap: 0.7em; background: rgba(0, 0, 0, 0.5); padding: 0.15em 0.6em; }
+#inst .lg i { flex: 1; height: 0.8em; border: 1px solid var(--line); }
+#inst .sc { position: absolute; right: 1em; bottom: 2.7em; height: 0.5em; border: 1px solid #fff; border-top: none; color: #fff; font-size: 0.85em; text-align: center; line-height: 1.1; }
+
+/* ── 弹出层 ── */
+.overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 4, 8, 0.74); z-index: 20; }
+.card { width: min(64em, 94vw); max-height: 94vh; overflow: auto; background: rgba(3, 14, 22, 0.94); border: 1px solid var(--line); padding: 1.3em 1.8em 1.4em; box-shadow: 0 0 3em rgba(0, 0, 0, 0.8); }
+.card h1 { margin: 0 0 0.4em; font-size: 1.7em; letter-spacing: 0.08em; color: #fff; font-weight: 600; }
+.card h1 small { font-size: 0.5em; color: var(--c); letter-spacing: 0.2em; margin-left: 1em; }
+.card p { margin: 0.4em 0; }
+.card .lead { color: #fff; font-size: 1.08em; }
+.card .tip { color: var(--dim); font-size: 0.92em; }
+.card .btns { display: flex; gap: 0.8em; margin: 0.9em 0; flex-wrap: wrap; }
+.card .btns .btn { padding: 0.4em 1.3em; font-size: 1.05em; }
+.keys { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 2.2em; margin-top: 0.5em; }
+.keys div { display: flex; justify-content: space-between; gap: 1em; border-bottom: 1px dashed rgba(79, 227, 255, 0.18); white-space: nowrap; }
+.keys b { color: #fff; font-weight: 600; }
+.keys span { color: var(--dim); }
+table.rep { border-collapse: collapse; margin: 0.6em 0; min-width: 30em; }
+table.rep td { padding: 0.18em 1.2em 0.18em 0; border-bottom: 1px dashed rgba(79, 227, 255, 0.2); }
+table.rep td:last-child { color: #fff; text-align: right; padding-right: 0; }
+.rating { font-size: 3.2em; line-height: 1; color: var(--ok); font-weight: 700; float: right; margin-left: 1em; }
+.rating small { display: block; font-size: 0.28em; color: var(--dim); font-weight: 400; text-align: center; }
+#fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.9s; z-index: 15; }
+#boot { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--c2); text-align: center; z-index: 30; background: rgba(0, 0, 0, 0.8); padding: 1em 1.6em; border: 1px solid var(--line); display: none; }
+#boot.show { display: block; }
+#boot b { color: #fff; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="gl" tabindex="0"></canvas>
+
+<div id="hud" class="view-third">
+  <div class="fx vig"></div>
+  <div class="fx noise" id="noise"></div>
+  <div class="fx scan"></div>
+  <div id="navfx">
+    <div class="xh"></div><div class="xv"></div><div class="bx"></div><div class="tick"></div>
+    <div class="tc" id="navTc">NAV-CAM 2026-12-05 11:59:00.0</div>
+    <div class="lb">导航敏感器 · FOV 22° · 黑白下传图像</div>
+    <div class="ft" id="navFt">ALT —— m</div>
+  </div>
+  <div id="inst">
+    <div class="c c1"></div><div class="c c2"></div><div class="c c3"></div><div class="c c4"></div>
+    <div class="ix"></div><div class="iy"></div><div class="rt"></div>
+    <div class="t1" id="instName"></div><div class="t2" id="instInfo"></div>
+    <div class="sc" id="instScale"></div>
+    <div class="lg"><span id="instL0"></span><i id="instBar"></i><span id="instL1"></span></div>
+  </div>
+
+  <div id="topbar" class="panel">
+    <div class="seg"><b>天问二号</b><span>2016 HO3 采样任务</span></div>
+    <div class="seg"><span class="chip" id="phase">巡航阶段</span><span id="phaseStep"></span><span class="chip ghost click" id="modeChip" title="点击切换采样模式（T）">触碰采样</span><span class="chip world hidden" id="worldFirst">世界首次</span></div>
+    <div class="seg"><span>T+ <b id="met">00:00:00</b></span><span class="chip ghost click" id="speedChip" title="点击切换时间加速（[ / ]）">时间 ×8</span><span class="chip ghost click" id="apChip" title="点击接通 / 断开自动驾驶（Q）">自动驾驶：关</span><span>自转周期 1680 s（28 分）</span></div>
+  </div>
+  <div id="warnings"></div>
+
+  <div id="left">
+    <div class="panel" id="flight">
+      <h3><span>飞行数据</span><span>FLIGHT</span></h3>
+      <div class="row"><span class="k">相对高度（激光测距）</span><span class="v" id="fAlt">—— m</span></div>
+      <div class="row"><span class="k">下降率 V⊥</span><span class="v" id="fVz"></span></div>
+      <div class="row"><span class="k">沿地表运动 V∥</span><span class="v" id="fVe"></span></div>
+      <div class="row"><span class="k">横向漂移 V⊥′</span><span class="v" id="fVn"></span></div>
+      <div class="row"><span class="k">相对速度 |V|</span><span class="v" id="fV"></span></div>
+      <div class="row"><span class="k">相对角速度误差</span><span class="v" id="fW"></span></div>
+      <div class="row"><span class="k">姿态倾角</span><span class="v" id="fTilt"></span></div>
+      <div class="row"><span class="k">距小行星中心</span><span class="v" id="fDist"></span></div>
+      <div class="row"><span class="k">离心 / 引力</span><span class="v" id="fCent"></span></div>
+      <div class="row"><span class="k">表面温度</span><span class="v" id="fTemp"></span></div>
+      <canvas id="ball" width="192" height="192"></canvas>
+      <div class="cap">姿态球：圆心 = 采样轴 · 亮点 = 表面法向 · 小环 = 5° 容限</div>
+    </div>
+    <div class="panel" id="site">
+      <h3><span>采样点</span><span id="siteId" class="click" title="点击切换采样点（B）">A</span></h3>
+      <div class="row"><span class="k">名称</span><span class="v click" id="sName" title="点击切换采样点（B）"></span></div>
+      <div class="row"><span class="k">水平偏差 / 高差</span><span class="v" id="sOff"></span></div>
+      <div class="row"><span class="k">承载强度</span><span class="v" id="sStr"></span></div>
+      <div class="row"><span class="k">坡度 / 光照</span><span class="v" id="sSlope"></span></div>
+      <div class="row"><span class="k">距自转轴 ρ</span><span class="v" id="sRho"></span></div>
+      <div class="row"><span class="k">可附着区</span><span class="v" id="sAtt"></span></div>
+      <div class="row"><span class="k">已收集样品</span><span class="v" id="sMass"></span></div>
+    </div>
+  </div>
+
+  <div id="right">
+    <div class="panel" id="prop">
+      <h3><span>推进</span><span>PROPULSION</span></h3>
+      <div class="bar"><label>化学推进剂</label><div class="track"><i id="bChem"></i></div><span id="tChem"></span></div>
+      <div class="bar"><label>离子工质</label><div class="track"><i id="bIon"></i></div><span id="tIon"></span></div>
+      <div class="bar"><label>主发动机油门</label><div class="track"><i id="bThr"></i></div><span id="tThr"></span></div>
+      <div class="row"><span class="k">离子推进（G）</span><span class="v" id="sIon"></span></div>
+      <div class="row"><span class="k">姿态匹配（M）</span><span class="v" id="sAuto"></span></div>
+      <div class="row"><span class="k">工作灯（N）</span><span class="v" id="sLight"></span></div>
+      <div class="row"><span class="k">RCS 平移 / 姿态</span><span class="v"><span class="rcs" id="rcs"><i></i><i></i><i></i><i></i><i></i><i></i></span></span></div>
+      <h3 style="margin-top:0.6em"><span>载荷</span><span>PAYLOAD</span></h3>
+      <div class="tabs"><span id="p1">1 多光谱</span><span id="p2">2 雷达</span><span id="p3">3 热谱</span></div>
+      <div class="row"><span class="k" id="plLabel">扫描</span><span class="v" id="plScan"></span></div>
+      <canvas id="plCanvas" width="280" height="140"></canvas>
+      <div class="cap" id="plCap"></div>
+    </div>
+  </div>
+
+  <div id="bottom">
+    <div class="panel" id="log"><h3><span>事件</span><span>EVENT</span></h3><div id="logItems"></div></div>
+    <div class="panel" id="checklist">
+      <h3><span id="clTitle">检查单</span><span id="clProg"></span></h3>
+      <div id="clItems"></div>
+      <div id="clPrompt"></div>
+    </div>
+    <div class="panel" id="keys">
+      <h3><span>键位</span><span>H 全表</span></h3>
+      <div class="kline"><b>W S A D</b> 平移 · <b>R F</b> 升降 · <b>Shift</b> 主发动机</div>
+      <div class="kline"><b>I K J L</b> 姿态 · <b>U O</b> 滚转 · <b>Z X</b> 油门</div>
+      <div class="kline"><b>M</b> 姿态匹配 · <b>E</b> 执行 · <b>T</b> 模式 · <b>B</b> 换点</div>
+      <div class="kline"><b>V</b> 视角 · <b>1 2 3</b> 载荷 · <b>G</b> 离子 · <b>N</b> 工作灯</div>
+      <div class="btns">
+        <button class="btn sm" id="btnAuto">自动驾驶：关 Q</button><button class="btn sm" id="btnSpeed">时间 ×8 [ ]</button>
+        <button class="btn sm" id="btnSilence">真实静音：关</button><button class="btn sm" id="btnQuality">画质：高</button><button class="btn sm" id="btnPause">暂停 P</button>
+        <span id="fps" style="margin-left:auto;align-self:center;color:var(--dim)"></span>
+      </div>
+    </div>
+  </div>
+  <div id="siteLabel" class="hidden"></div>
+  <div id="toast"></div>
+</div>
+
+<div id="start" class="overlay"><div class="card">
+  <h1>天问二号 · 2016 HO3 采样模拟器<small>SAMPLE RETURN</small></h1>
+  <p class="lead">驾驶天问二号抵近高速自转的近地小行星 2016 HO3，用 <b>触碰</b>、<b>悬停</b>、<b>附着</b> 三种真实采样方式之一取得样品并安全复飞。</p>
+  <p>这是人类探测器第一次抵近 2016 HO3，也是国际上采样过的最小天体。任务目标：样品 ≥ 100 克 —— 只有附着采样能拿满。</p>
+  <div class="btns"><button class="btn primary" id="btnStart">开始任务（巡航阶段 · 距 500 米）</button><button class="btn" id="btnQuick">快速开始（下降阶段 · 距 60 米）</button><button class="btn" id="btnDemo">自动演示（全程自动驾驶）</button></div>
+  <div class="keys" id="keyTable"></div>
+  <p class="tip">松手后探测器会保持原速度继续漂移 —— 想停下来必须反向喷气。鼠标右键拖动环绕观察，滚轮缩放，鼠标左键点表面设采样点。</p>
+  <p class="tip">嫌慢：点顶栏「时间 ×8」或按 <b>]</b> 切到 16× / 32×。不想自己飞：按 <b>Q</b> 接通自动驾驶 —— 选好采样点（B）与采样模式（T），它会自己飞过去采样；按住任意飞行键随时接管。</p>
+</div></div>
+
+<div id="help" class="overlay hidden"><div class="card">
+  <h1>控制说明</h1>
+  <div class="keys" id="keyTable2"></div>
+  <p class="tip">平移与姿态完全解耦：WASD 是平移推力，IJKL / UO 是姿态力矩。转起来之后要反向喷气才能停。导航相机（V 循环）用于最后 10 米的精确对准：十字准星就是激光测距点。</p>
+  <div class="btns"><button class="btn primary" id="btnHelpClose">关闭（H）</button></div>
+</div></div>
+
+<div id="pause" class="overlay hidden"><div class="card" style="width:min(32em,90vw)">
+  <h1>已暂停</h1>
+  <div class="btns"><button class="btn primary" id="btnResume">继续（P）</button><button class="btn" id="btnRestart2">重新开始</button><button class="btn" id="btnQuick2">快速开始</button><button class="btn" id="btnDemo2">自动演示</button></div>
+</div></div>
+
+<div id="end" class="overlay hidden"><div class="card" style="width:min(46em,92vw)">
+  <div id="endBody"></div>
+  <div class="btns"><button class="btn primary" id="btnRestart">重新开始</button><button class="btn" id="btnQuick3">快速开始</button><button class="btn" id="btnDemo3">自动演示</button></div>
+</div></div>
+
+<div id="fade"></div>
+<div id="boot"></div>
+<script>
+  // 启动提示。判据是「模块脚本真的加载失败」，而不是网址里有没有标记：
+  // 浏览器拦截 ES 模块（直接双击 index.html，或浏览器没带 --allow-file-access-from-files）时给出明确提示；
+  // 用任何带开关的方式打开都能正常进游戏，不会误报。
+  (function () {
+    var el = document.getElementById('boot'), failed = false;
+    var fail = '<b>游戏模块没能加载</b><br>浏览器禁止 file:// 页面加载 ES 模块（js/*.js）。<br>请关掉本页，改用同目录下的 <b>启动游戏.bat</b> 打开。';
+    var slow = '<b>正在加载模块与小行星模型…</b><br>首次加载约 14 MB 的模型，请稍候。<br>若 10 秒后仍无响应：模块可能被浏览器拦截，请改用 <b>启动游戏.bat</b> 打开本页面。';
+    window.addEventListener('error', function (e) {
+      var t = e.target;
+      if (t && t.tagName === 'SCRIPT' && t.type === 'module') { failed = true; el.innerHTML = fail; el.classList.add('show'); }
+    }, true);                                   // 资源加载错误不冒泡，但会经过捕获阶段
+    setTimeout(function () { if (!window.__twBooted && !failed) { el.innerHTML = slow; el.classList.add('show'); } }, 6000);
+  })();
+</script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

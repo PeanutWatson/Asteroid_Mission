@@ -1,0 +1,5 @@
+# 小行星模型是二进制：禁止任何换行符转换，避免 core.autocrlf 破坏它
+assets/asteroid.bin binary
+
+# Windows 启动脚本保持 CRLF
+*.bat text eol=crlf

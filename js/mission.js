@@ -296,6 +296,7 @@ export class Mission {
       this.note(this.hold ? '速度保持已接通：按住平移键给目标速度，松手自动刹停' : '速度保持已断开：恢复纯手动（松手保持原速继续漂移）', 'info');
       this.audio.beep();
     }
+    this.updateDust(dt);
     this.measure();
     this.updatePayload(dt);
     if (contact) this.onContact(contact);
@@ -313,6 +314,22 @@ export class Mission {
   }
 
   // 载荷扫描：采样点进入载荷视场（机体 −Y 方向，半角 scanFovDeg）且距离足够时，扫描 scanTime 秒后给出分析结果
+  // 采样扬尘：按当前子步骤告诉探测器「从哪儿喷、多大量」，粒子本身与形态表都在 probe.js。
+  // 触碰采样不需要在这里驱动 —— 它的扬尘跟高压气体（gasOn）绑在探测器内部。
+  updateDust(dt) {
+    const p = this.probe;
+    if (this.phase !== 'sampling') return;
+    if (this.mode === 'hover') {
+      if (this.sub === 'insert' && this.armT > 0.7) p.dust('arm', 0.5);       // 爪尖刚碰到表层：先少量
+      else if (this.sub === 'collect') p.dust('arm', 1);                      // 刮削采集：持续扬尘
+    } else if (this.mode === 'anchor') {
+      if (this.sub === 'settle') p.dust('legs', 0.8);                         // 触地后余尘未落
+      else if (this.sub === 'press' && this.pressOn) p.dust('deck', 1);       // 喷气下压：贴地向外吹散
+      else if (this.sub === 'drill') p.dust('drill', 1);                      // 锚固钻压
+      else if (this.sub === 'collect') p.dust('drill', 0.75);                 // 多点采样：钻孔口持续冒尘
+    }
+  }
+
   updatePayload(dt) {
     const P = CONFIG.payload, m = this.m, b = this.body;
     this.scanInFov = false;
@@ -645,6 +662,7 @@ export class Mission {
       const A = CONFIG.sampling.anchor;
       if (c.speed > A.contactSpeedMax) { this.abortSampling('缓冲腿接触速度 ' + fmt(c.speed, 3) + ' m/s 超过 ' + A.contactSpeedMax + ' m/s，回弹中止'); return; }
       this.sub = 'settle'; this.subT = 0;
+      this.probe.dustBurst('legs', 90);                          // 缓冲腿触地：把表层浮尘掀起来一圈
       this.note('缓冲腿接触（' + fmt(c.speed, 3) + ' m/s），稳定中…', 'ok');
       this.audio.contact();
     }
@@ -664,6 +682,7 @@ export class Mission {
   }
   finishSampling() {
     this.phase = 'ascent'; this.sub = null;
+    if (this.mode === 'anchor') this.probe.dustBurst('legs', 70);   // 锚固机构释放 + 缓冲腿离地：掀起一层浮尘
     this.probe.brushOn = false; this.gasOn = false; this.pressOn = false; this.armTarget = 0; this.legsTarget = 0;
     this.tentHold = false; this.tentRate = 0;                    // 采样触手开始收回
     this.audio.gas(false); this.audio.drill(false); this.audio.success();

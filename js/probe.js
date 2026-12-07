@@ -459,7 +459,65 @@ export class Probe {
     });
     this.pMain = mkParticles(g, 140, new THREE.Color(4.5, 2.4, 1.0), 0.5, this.glow, true);   // 尾焰粒子
     this.pMain.pts.position.copy(plume.position);
-    this.pDust = mkParticles(g, 150, new THREE.Color(0.55, 0.5, 0.44), 0.2, this.glow, false);   // 采样扬尘
+    this.pDust = mkParticles(g, 360, new THREE.Color(1.00, 0.95, 0.86), 0.75, this.glow, true);    // 采样扬尘（多发射点共用一池；叠加混合 + 暖白，才压得住受光地表的亮度）
+    this.pDust.pts.position.set(0, 0, 0);                   // 发射点直接烘进粒子初始位置，见 _dustPoints()
+    this.pDust.g = 0.28;                                     // 微重力下的沉降（m/s²，仅视觉，不参与物理）
+    this.pDust.pts.material.opacity = 0.40;
+    this.pHaze = mkParticles(g, 120, new THREE.Color(0.52, 0.48, 0.42), HAZE.size, this.glow, true);     // 雾团层：给尘云体积感
+    this.pHaze.pts.position.set(0, 0, 0);
+    this.pHaze.g = HAZE.g;
+    this.pHaze.pts.material.opacity = HAZE.opacity;
+    this._dustKind = null; this._dustK = 0; this._dustBursts = [];
+  }
+
+  // ── 采样扬尘 ──
+  // 每帧由任务流程指定「从哪儿喷、多大量」：kind 选发射点与形态，k 是 0–1 的强度。
+  // 一帧内多次调用以最后一次为准（采样子步骤是互斥的），一次性爆量用 dustBurst()。
+  dust(kind, k = 1) { this._dustKind = kind; this._dustK = k; }
+  dustBurst(kind, n = 60, k = 1) { this._dustBursts.push([kind, n, k]); }
+  // 发射点（机体坐标系）：触手末端 / 机械臂爪尖 / 机腹四个下压喷口 / 四条缓冲腿脚垫
+  _dustPoints(kind) {
+    if (kind === 'arm') return [[this.arm.T.x, this.arm.T.y, this.arm.T.z]];
+    if (kind === 'legs') return this.legs.map((l) => [l.foot.x, l.foot.y - 0.02, l.foot.z]);
+    if (kind === 'deck' || kind === 'drill') return this.pressNozzles.map((p) => [p.x, p.y - 0.02, p.z]);
+    return [[0, this.head.position.y + 0.02, 0]];
+  }
+  _updateDust(dt) {
+    const R = Math.random;
+    if (this._dustKind) {
+      const kind = this._dustKind, s = DUST[kind] || DUST.arm, pts = this._dustPoints(kind), k = clamp(this._dustK, 0, 1.5);
+      const radial = kind === 'deck' || kind === 'legs';
+      this._spawn(this.pDust, pts, s, dt, s.rate * k, 1, 1, radial);
+      this._spawn(this.pHaze, pts, s, dt, s.rate * k * HAZE.rateMul, HAZE.velMul, HAZE.lifeMul, radial);
+      this._dustKind = null; this._dustK = 0;
+    }
+    for (const [kind, n, k] of this._dustBursts) {            // 一次性爆量：把 n 颗粒子压进这一帧
+      const s = DUST[kind] || DUST.legs, pts = this._dustPoints(kind), per = Math.max(1, Math.round(n * k / pts.length));
+      const radial = kind === 'legs';
+      this._spawn(this.pDust, pts, s, dt, per * pts.length / Math.max(dt, 1e-4), 1, 1, radial);
+      this._spawn(this.pHaze, pts, s, dt, per * pts.length * HAZE.rateMul / Math.max(dt, 1e-4), HAZE.velMul, HAZE.lifeMul, radial);
+    }
+    this._dustBursts.length = 0;
+    this._tick(this.pDust, dt);                               // 每帧只推进一次
+    this._tick(this.pHaze, dt);
+  }
+  // 把一种形态铺到池子的每个发射点上（发射率按点均分，总发射率不变）。
+  // radial = true 时沿「离开机体轴」的方向向外喷 —— 气流吹扬、缓冲腿触地都是这种环形扩散；
+  // 否则在锥内随机（钻头、爪尖、触手）。
+  _spawn(P, pts, s, dt, rate, velMul, lifeMul, radial) {
+    const R = Math.random, r = rate / pts.length;
+    for (const p of pts) {
+      const life = () => (s.life[0] + (s.life[1] - s.life[0]) * R()) * lifeMul;
+      const up = (s.up[0] + (s.up[1] - s.up[0]) * R()) * velMul;
+      if (radial) {
+        const a = Math.atan2(p[2], p[0]) + (R() - 0.5) * 0.6, sp = s.spread * (0.55 + 0.65 * R()) * velMul;
+        this._emit(P, dt, r, () => Math.cos(a) * sp, () => up, () => Math.sin(a) * sp, life, p[0], p[1], p[2]);
+      } else {
+        this._emit(P, dt, r,
+          () => (R() - 0.5) * 2 * s.spread * velMul, () => up, () => (R() - 0.5) * 2 * s.spread * velMul,
+          life, p[0], p[1], p[2]);
+      }
+    }
   }
 
   // 两盏小型工作灯：采样时照亮下方，是背光面唯一的补光来源
@@ -612,23 +670,29 @@ export class Probe {
     for (const j of this.gasJets) { j.visible = !!T.gas; if (j.visible) j.scale.set(1, 0.75 + 0.5 * Math.random(), 1); }
     const R = Math.random;
     this._emit(this.pMain, dt, L > 0.01 ? 60 + 240 * L : 0, () => (R() - 0.5) * 1.6, () => (R() - 0.5) * 1.6, () => -(14 + 10 * R()), () => 0.16 + 0.22 * R());
-    // 采样扬尘：从触手末端的采样头贴着地表向外、向上扬起（粒子在机体坐标系里，+Y 就是离开地表）
-    this.pDust.pts.position.set(0, this.head.position.y + 0.02, 0);
-    this._emit(this.pDust, dt, T.gas ? 130 : 0, () => (R() - 0.5) * 3.4, () => 0.25 + 0.95 * R(), () => (R() - 0.5) * 3.4, () => 0.5 + 0.6 * R());
+    this._tick(this.pMain, dt);
+    // 触碰采样的高压气体激励：粒子从触手末端贴着地表向外、向上扬起（机体 +Y 就是离开地表）
+    if (T.gas) this.dust('head', 1);
+    this._updateDust(dt);
   }
-  _emit(P, dt, rate, vx, vy, vz, life) {
-    P.acc = (P.acc || 0) + rate * dt;
+  _emit(P, dt, rate, vx, vy, vz, life, ox = 0, oy = 0, oz = 0) {   // 只产生粒子；推进统一在 _tick 里做
+    P.acc = (P.acc || 0) + rate * dt;                               // acc 让发射率与帧率无关
     while (P.acc >= 1) {
       P.acc -= 1;
       const i = P.next; P.next = (P.next + 1) % P.n;
-      P.pos[i * 3] = (Math.random() - 0.5) * 0.1; P.pos[i * 3 + 1] = (Math.random() - 0.5) * 0.1; P.pos[i * 3 + 2] = 0;
+      P.pos[i * 3] = ox + (Math.random() - 0.5) * 0.1; P.pos[i * 3 + 1] = oy + (Math.random() - 0.5) * 0.1; P.pos[i * 3 + 2] = oz + (Math.random() - 0.5) * 0.1;
       P.vel[i * 3] = vx(); P.vel[i * 3 + 1] = vy(); P.vel[i * 3 + 2] = vz();
       P.life[i] = life();
     }
+  }
+  // 每帧推进一次。必须与发射分开：一个池可能有多个发射点（机腹四喷口 / 四条腿），
+  // 若把推进写在 _emit 里，寿命会按发射点数量成倍递减（四喷口时只剩 1/4 寿命）。
+  _tick(P, dt) {
     for (let i = 0; i < P.n; i++) {
       if (P.life[i] <= 0) continue;
       P.life[i] -= dt;
       if (P.life[i] <= 0) { P.pos[i * 3 + 1] = 1e4; continue; }
+      if (P.g) P.vel[i * 3 + 1] -= P.g * dt;
       P.pos[i * 3] += P.vel[i * 3] * dt; P.pos[i * 3 + 1] += P.vel[i * 3 + 1] * dt; P.pos[i * 3 + 2] += P.vel[i * 3 + 2] * dt;
     }
     P.pts.geometry.attributes.position.needsUpdate = true;
@@ -645,6 +709,19 @@ function plumeTexture() {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+// 采样扬尘形态表：rate = 每秒粒子数，spread = 水平初速幅值，up = 竖直初速区间，life = 寿命区间（秒）。
+// 「竖直」指机体 +Y —— 采样时它就是离开地表的方向。四种来源的观感区别靠这三组数拉开：
+// 吹气最散最快、钻头最集中最急、着陆腿最宽、机械臂最轻。
+const DUST = {
+  head: { rate: 200, spread: 1.70, up: [0.22, 0.85], life: [0.50, 1.00] },   // 触碰采样：高压气体贴地吹扬
+  arm: { rate: 110, spread: 0.95, up: [0.18, 0.70], life: [0.50, 1.05] },     // 悬停采样：机械臂爪尖刮削表层
+  deck: { rate: 280, spread: 2.45, up: [0.30, 1.00], life: [0.60, 1.20] },   // 喷气下压：机腹四个喷口向外扩散
+  drill: { rate: 150, spread: 0.95, up: [0.25, 0.95], life: [0.45, 0.95] },  // 锚固钻压：钻孔口向上喷出
+  legs: { rate: 240, spread: 1.85, up: [0.25, 0.90], life: [0.55, 1.10] },   // 缓冲腿触地 / 复飞离地
+};
+// 雾团层：同样的发射点，但粒子更大、更淡、更慢、活得更久 —— 单靠小颗粒只会像「撒了一把点」，
+// 叠一层大而淡的才是尘云。用量只取细颗粒的 18%。
+const HAZE = { rateMul: 0.22, size: 1.75, opacity: 0.20, velMul: 0.45, lifeMul: 1.7, g: 0.22 };
 // 粒子池：固定数量循环复用（不产生垃圾、不乱飞）
 function mkParticles(parent, n, color, size, map, additive) {
   const pos = new Float32Array(n * 3).fill(1e4);

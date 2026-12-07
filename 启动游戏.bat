@@ -2,7 +2,7 @@
 chcp 65001 >nul
 setlocal EnableExtensions
 cd /d "%~dp0"
-title 天问二号 · 2016 HO3 采样模拟器
+title 小行星采样返回计划模拟器
 
 rem ────────────────────────────────────────────────────────────────
 rem  用带 --allow-file-access-from-files 的独立浏览器窗口打开 index.html。
@@ -14,7 +14,7 @@ rem ─────────────────────────�
 rem  PAGE 只能是纯文件路径：写成 "index.html?via=bat" 会被 Chrome 当成路径的一部分（? 编码成 %3F），找不到文件。
 set "PAGE=%~dp0index.html"
 set "FLAGS=--allow-file-access-from-files --no-first-run --no-default-browser-check"
-set "PROFILE=%TEMP%\tianwen2-browser"
+set "PROFILE=%TEMP%\sample-return-browser"
 
 for %%B in (
   "%ProgramFiles%\Google\Chrome\Application\chrome.exe"

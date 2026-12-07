@@ -1,5 +1,5 @@
-// 小行星 2016 HO3：形状与结构取自用户提供的 GLB 模型（离线抽稀三档 + 烘焙符号距离场），
-// 表面材质与贴图全部由代码生成（参照用户上传的导航相机图像：中性灰、拼块状明暗斑驳、零星亮小点、细颗粒、硬阴影）。
+// 目标小行星（近地小行星）：形状与结构取自离线生成的三维模型（抽稀三档 + 烘焙符号距离场），
+// 表面材质与贴图全部由代码生成（中性灰、拼块状明暗斑驳、零星亮小点、细颗粒、硬阴影）。
 // 碰撞、激光测距、采样点评估都用距离场（三线性插值 + 球面步进），不再用解析 CSG。
 import * as THREE from 'three';
 import { CONFIG, OMEGA } from './config.js';
@@ -10,16 +10,19 @@ import { makeAsteroidSurface } from './textures.js';
 // assets/asteroid.bin 由离线脚本 build_asteroid.mjs 生成：'TWAS' | u32 头长度 | JSON 头 | 二进制块（块偏移均 4 字节对齐）。
 // 用 XMLHttpRequest 而不是 fetch：双击 index.html（file://）配合启动脚本的 --allow-file-access-from-files 时，
 // fetch 不支持 file: 协议，XHR 可以。
-function loadBinary(url) {
+function loadBinary(url, onProgress) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('GET', url, true);
     x.responseType = 'arraybuffer';
+    x.onprogress = (e) => { if (onProgress) onProgress(e.loaded, e.lengthComputable ? e.total : 0); };
     x.onload = () => { if (x.response && (x.status === 200 || x.status === 0)) resolve(x.response); else reject(new Error('HTTP ' + x.status)); };
     x.onerror = () => reject(new Error('无法读取 ' + url));
     x.send();
   });
 }
+// 让出一帧：14 MB 模型的解析与几何 / 材质生成是同步重活，先让欢迎页把「加载到哪一步」画出来再开工。
+const nextPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 function parseAsset(buf) {
   const dv = new DataView(buf);
   if (String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3)) !== 'TWAS') throw new Error('小行星资产文件格式不对');
@@ -172,8 +175,12 @@ const RELIEF = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7,
 export class Asteroid {
   // 异步工厂：先读取模型资产，再构造
   static async create(opts = {}) {
-    const url = new URL(CONFIG.asteroid.asset, document.baseURI).href;
-    return new Asteroid(parseAsset(await loadBinary(url)), opts);
+    const url = new URL(CONFIG.asteroid.asset, document.baseURI).href, cb = opts.onProgress;
+    const buf = await loadBinary(url, (l, t) => cb && cb('load', l, t));
+    await nextPaint();                                             // 先画「正在生成…」再进同步重活
+    if (cb) cb('build');
+    await nextPaint();
+    return new Asteroid(parseAsset(buf), opts);
   }
   // 画质档位的细分级别 → LOD 档位（7 → 33 万三角形，6 → 8.2 万，5 → 2 万）
   static levelToLod(level) { return level >= 7 ? 0 : level >= 6 ? 1 : 2; }

@@ -5,6 +5,7 @@ import { clamp } from './util.js';
 
 const BIND = {
   KeyV: 'view', KeyM: 'auto', KeyT: 'mode', KeyE: 'exec', KeyB: 'site', KeyN: 'light', KeyG: 'ion', KeyY: 'hold',   // L 留给右偏航，工作灯改用 N；Y = 速度保持辅助
+  F1: 'pick',                                                                                                     // F1 = 采样方式选择卡（浏览器里 F1 不会开帮助页）
   KeyZ: 'throttleUp', KeyX: 'throttleDown', Digit1: 'p1', Digit2: 'p2', Digit3: 'p3', Numpad1: 'p1', Numpad2: 'p2', Numpad3: 'p3',
   Enter: 'enter', NumpadEnter: 'enter', KeyP: 'pause', KeyH: 'help', Escape: 'pause', KeyC: 'camReset', Tab: 'detail',
   KeyQ: 'autopilot', BracketLeft: 'speedDown', BracketRight: 'speedUp',          // Q 自动驾驶；[ ] 时间加速档位
@@ -12,7 +13,9 @@ const BIND = {
 // 「飞行键」：按住任意一个即视为玩家要手动接管（自动驾驶据此断开）
 export const FLY_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyR', 'KeyF', 'Space', 'KeyI', 'KeyK', 'KeyJ', 'KeyL', 'KeyU', 'KeyO',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
-const BLOCK = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'];
+// 采样方式卡的独占键：卡片打开时，这些键只用来操作卡片（选 / 关 / 进下降），不能漏出去开载荷或切模式
+export const PICK_KEYS = ['p1', 'p2', 'p3', 'mode', 'enter', 'exec'];
+const BLOCK = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab', 'F1'];
 
 export class Input {
   constructor(dom) {
@@ -60,6 +63,8 @@ export class Input {
     this.manual = false;
     for (const c of FLY_KEYS) if (k.has(c)) { this.manual = true; break; }        // 只看物理按键：虚拟按键不算手动
   }
+  // 选中采样方式卡时，把卡片专属键从「按一次触发一次」的队列里摘掉，避免漏给任务状态机
+  drop(keys) { for (const k of keys) this.pressed.delete(k); }
   mousedown(e) {
     if (this.onGesture) this.onGesture();
     if (e.button === 2) this.orbit.dragging = true;

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>天问二号 · 2016 HO3 采样模拟器</title>
+<title>小行星采样返回计划模拟器</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root {
@@ -106,6 +106,31 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color:
 /* ── 顶部中央：固定位置的状态提示 + 瞬时提示条（3.5 s 后淡出；结局演出时由 #toast 变成字幕） ── */
 #center { position: absolute; top: 3.7em; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 0.5em; }
 
+/* ── 决策横幅（常驻，直到玩家处理）：和 3.5 s 就消失的 toast 不同，它必须一直挂着等人点 ──
+   扫描采样点完成后出现：「采样方式还没选」是这次任务最关键的决定，不能靠玩家自己想起来。
+   整条可点（pointer-events: auto），点一下直接打开选择卡；选好后自动消失。 */
+/* 底色接近不透明：载荷取景框的上边线从背后透出来会像「撞版」，做成一块压在画面上的实体告示牌更清楚 */
+#banner { display: none; position: absolute; left: 50%; top: 3.7em; transform: translateX(-50%); z-index: 18;
+  align-items: center; gap: 0.7em; padding: 0.45em 0.85em 0.45em 0.95em; pointer-events: auto; cursor: pointer;
+  background: linear-gradient(90deg, rgba(9, 32, 40, 0.96), rgba(6, 16, 21, 0.94));
+  border: 1px solid var(--acc); border-left-width: 3px;
+  box-shadow: 0 0 1.8em rgba(79, 227, 255, 0.22), 0 0.25em 1.2em rgba(0, 0, 0, 0.9); white-space: nowrap; }
+#banner.on { display: flex; }
+#banner:hover { background: linear-gradient(90deg, rgba(79, 227, 255, 0.32), rgba(79, 227, 255, 0.12)); }
+#banner .bi { flex: none; width: 1.55em; height: 1.55em; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--acc);
+  color: var(--acc); font-family: var(--f-val); font-weight: 700; font-size: 0.95em; }
+#banner .bt { display: flex; flex-direction: column; line-height: 1.32; }
+#banner .bt b { color: #fff; font-weight: 600; font-size: 1.02em; letter-spacing: 0.02em; }
+#banner .bt span { color: var(--w2); font-size: 0.86em; }
+#banner .bd { color: var(--w2); font-size: 0.9em; }
+#banner kbd { border-color: var(--acc); background: var(--acc-bg); color: #fff; font-weight: 600; }
+#banner .bx { color: var(--w3); padding: 0 0.15em; font-size: 1.1em; }
+#banner .bx:hover { color: #fff; }
+#banner.pulse .bi { animation: bpulse 1.8s ease-in-out infinite; }
+@keyframes bpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(79, 227, 255, 0); } 50% { box-shadow: 0 0 0.7em 0.1em rgba(79, 227, 255, 0.75); } }
+@media (prefers-reduced-motion: reduce) { #banner.pulse .bi { animation: none; } }
+#hud.cine #banner { display: none; }
+
 /* ── 状态提示（固定在页面顶部中央，不随探测器移动）：正在做什么 + 现在该做什么（唯一带呼吸光的是「现在按」的按键） ── */
 .ptip { display: flex; flex-direction: column; align-items: center; gap: 0.2em; white-space: nowrap;
   text-shadow: 0 0 0.4em rgba(0, 0, 0, 0.92), 0 0 0.14em rgba(0, 0, 0, 0.92); }
@@ -165,8 +190,8 @@ kbd { font: inherit; font-weight: 600; color: #fff; padding: 0 0.45em; border: 1
 #event.open #logItems { display: block; }
 #logItems div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.55; }
 .k-info { color: var(--w1); } .k-ok { color: var(--ok); } .k-warn { color: var(--warn); } .k-fail { color: var(--bad); }
-#detail { flex: none; display: inline-flex; align-items: center; gap: 0.45em; white-space: nowrap; }
-#detail kbd { border-color: var(--w3); background: rgba(255, 255, 255, 0.06); color: var(--w1); font-weight: 400; }
+#detail, #helpChip { flex: none; display: inline-flex; align-items: center; gap: 0.45em; white-space: nowrap; }
+#detail kbd, #helpChip kbd { border-color: var(--w3); background: rgba(255, 255, 255, 0.06); color: var(--w1); font-weight: 400; }
 #fps { flex: none; color: var(--w3); font-size: 0.85em; font-family: var(--f-val); }
 .btn { pointer-events: auto; cursor: pointer; font: inherit; color: var(--w1); background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.22); padding: 0.2em 0.8em; }
 .btn:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
@@ -238,18 +263,68 @@ kbd { font: inherit; font-weight: 600; color: #fff; padding: 0 0.45em; border: 1
 .card .btns { display: flex; gap: 0.8em; margin: 0.9em 0; flex-wrap: wrap; }
 .card .btns .btn { padding: 0.4em 1.3em; font-size: 1.05em; }
 .keys { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 2.2em; margin-top: 0.5em; }
+.keys h4 { grid-column: 1 / -1; margin: 0.85em 0 0.2em; font-size: 0.8em; font-weight: 600; letter-spacing: 0.18em; color: var(--w2);
+  border-bottom: 1px solid var(--hair); padding-bottom: 0.15em; }
+.keys h4:first-child { margin-top: 0; }
 .keys div { display: flex; justify-content: space-between; gap: 1em; border-bottom: 1px dashed var(--hair); white-space: nowrap; }
 .keys b { color: var(--w1); font-weight: 600; font-family: var(--f-val); }
 .keys span { color: var(--w2); }
+/* 启动加载状态：欢迎页的键位表是静态 HTML，模型（14 MB）异步加载 —— 这里显示加载到哪一步 */
+.load { display: flex; align-items: center; gap: 0.6em; margin: 0.1em 0 0.7em; color: var(--w2); font-size: 0.92em; }
+.load i { flex: none; width: 0.85em; height: 0.85em; border: 2px solid rgba(79, 227, 255, 0.25); border-top-color: var(--acc); border-radius: 50%; animation: spin 0.9s linear infinite; }
+.load.done { display: none; }
+.load.bad i { display: none; }
+.load.bad span { color: var(--bad); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .load i { animation: none; } }
+.btn[disabled] { opacity: 0.45; cursor: progress; }
+.btn[disabled]:hover { background: rgba(255, 255, 255, 0.06); color: var(--w1); }
+.btn.primary[disabled]:hover { background: rgba(79, 227, 255, 0.18); }
+
+/* ── 采样方式选择卡：下降前的关键决策，三张卡并排（窄屏自动竖排） ──
+   每张卡 = 名称 + 一句话定位 + 样品量 / 难度 / 风险三行数据 + 一条「需要什么条件」。
+   当前采样点不满足条件的卡变灰不可点，并写明原因；卡片本身也是按钮。 */
+#pick { z-index: 23; }
+.pickGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8em; margin: 0.9em 0 0.6em; }
+@media (max-width: 900px) { .pickGrid { grid-template-columns: 1fr; } }
+.pickCard { position: relative; display: flex; flex-direction: column; gap: 0.45em; padding: 0.85em 0.95em 0.9em; text-align: left; font: inherit; color: var(--w1);
+  background: rgba(255, 255, 255, 0.035); border: 1px solid var(--hair); cursor: pointer; transition: border-color 0.15s, background 0.15s, transform 0.15s; }
+.pickCard:hover:not([disabled]) { background: rgba(255, 255, 255, 0.08); border-color: var(--w3); }
+.pickCard:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.pickCard.on { border-color: var(--acc); background: var(--acc-bg); box-shadow: 0 0 1.2em rgba(79, 227, 255, 0.16); }
+.pickCard.rec .pcTag { color: var(--ok); }
+.pickCard.rec { border-color: rgba(77, 255, 181, 0.30); }
+.pickCard[disabled] { cursor: not-allowed; opacity: 0.42; }
+.pickCard h3 { margin: 0; padding-right: 5.2em; font-size: 1.16em; font-weight: 600; letter-spacing: 0.04em; display: flex; align-items: baseline; gap: 0.45em; }
+.pickCard h3 kbd { font-size: 0.72em; padding: 0 0.4em; border-color: rgba(79, 227, 255, 0.5); background: var(--acc-bg); color: var(--acc); font-weight: 600; }
+.pickCard .pcTag { position: absolute; right: 0.85em; top: 1.02em; font-size: 0.72em; letter-spacing: 0.08em; color: var(--acc); white-space: nowrap; }
+.pickCard .pcDesc { margin: 0; color: var(--w2); font-size: 0.92em; line-height: 1.5; min-height: 3em; }
+.pickCard dl { margin: 0.1em 0 0; display: grid; grid-template-columns: auto 1fr; gap: 0.28em 0.6em; font-size: 0.88em; align-items: baseline; }
+.pickCard dt { color: var(--w3); white-space: nowrap; }
+.pickCard dd { margin: 0; color: var(--w1); font-family: var(--f-val); font-variant-numeric: tabular-nums; line-height: 1.45; overflow-wrap: anywhere; }
+.pickCard .pcNeed { margin: 0; padding-top: 0.45em; border-top: 1px solid var(--hair); font-size: 0.84em; color: var(--w2); line-height: 1.5; }
+.pickCard .pcNeed.bad { color: var(--bad); }
+.pickCard .pcNeed.ok { color: var(--ok); }
+/* 风险条：三段小格，填得越满风险越高（琥珀 / 红只表达状态，不做主色） */
+.pips { display: inline-flex; gap: 0.2em; vertical-align: middle; }
+.pips i { width: 0.85em; height: 0.6em; border: 1px solid var(--hair); background: rgba(255, 255, 255, 0.05); }
+.pips.low i.on { background: var(--ok); border-color: var(--ok); }
+.pips.mid i.on { background: var(--warn); border-color: var(--warn); }
+.pips.high i.on { background: var(--bad); border-color: var(--bad); }
+.pickFoot { display: flex; align-items: center; justify-content: space-between; gap: 1em; flex-wrap: wrap; }
+.pickFoot .tip { margin: 0; }
+.pickFoot .btns { margin: 0; }
+.pickFoot .btns .btn { padding: 0.3em 1.1em; font-size: 0.98em; }
 table.rep { border-collapse: collapse; margin: 0.6em 0; min-width: 30em; }
 table.rep td { padding: 0.18em 1.2em 0.18em 0; border-bottom: 1px dashed var(--hair); }
 table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0; font-family: var(--f-val); }
 .rating { font-size: 3.2em; line-height: 1; color: var(--ok); font-weight: 700; float: right; margin-left: 1em; }
-.rating small { display: block; font-size: 0.28em; color: var(--w2); font-weight: 400; text-align: center; }
-#fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.9s; z-index: 15; }
+.rating small { display: block; font-size: 0.28em; color: var(--w2); font-weight: 400; text-align: center; }#fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.9s; z-index: 15; }
 #boot { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--w1); text-align: center; z-index: 30; background: rgba(0, 0, 0, 0.8); padding: 1em 1.6em; border: 1px solid var(--hair); display: none; }
 #boot.show { display: block; }
 #boot b { color: #fff; }
+/* 键位表浮层盖在所有卡片（暂停 / 结局）之上：任何状态下都能按 H 调出来查键位 */
+#help { z-index: 24; }
 </style>
 <script type="importmap">
 { "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
@@ -264,7 +339,7 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
   <div class="fx scan"></div>
   <div id="navfx">
     <div class="xh"></div><div class="xv"></div><div class="bx"></div><div class="tick"></div>
-    <div class="tc" id="navTc">NAV-CAM 2026-12-05 11:59:00.0</div>
+    <div class="tc" id="navTc">NAV-CAM T+ 11:59:00.0</div>
     <div class="lb">导航敏感器 · FOV 22° · 黑白下传图像</div>
     <div class="ft" id="navFt">ALT —— m</div>
   </div>
@@ -288,13 +363,13 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
   </div>
 
   <div id="topbar" class="panel">
-    <div class="seg brand"><b>天问二号</b><span>2016 HO3 采样任务</span></div>
+    <div class="seg brand"><b>采样返回计划</b><span>小行星采样任务</span></div>
     <ol id="steps" aria-label="任务阶段">
       <li>巡航</li><li>勘察</li><li>下降</li><li>采样</li><li>复飞</li><li>返回</li>
     </ol>
     <div class="seg tools">
-      <span class="chip ghost click" id="modeChip" title="点击切换采样模式（T）">触碰采样</span>
-      <span class="chip world hidden" id="worldFirst">世界首次</span>
+      <span class="chip ghost click" id="modeChip" title="点击打开采样方式选择（F1）">触碰采样</span>
+      <span class="chip world hidden" id="worldFirst">首次附着</span>
       <span>T+ <b id="met">00:00:00</b></span>
       <span class="chip ghost click" id="speedChip" title="点击切换时间加速（[ / ]）">时间 ×8</span>
       <span class="chip ghost click" id="apChip" title="点击接通 / 断开自动驾驶（Q）">自动驾驶：关</span>
@@ -302,6 +377,13 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
       <button class="btn sm" id="btnQuality" title="切换画质（高 / 中 / 低）">画质：高</button>
       <button class="btn sm" id="btnPause" title="暂停（P / Esc）">暂停</button>
     </div>
+  </div>
+
+  <div id="banner" class="click" title="点击打开采样方式选择（F1）">
+    <i class="bi">!</i>
+    <span class="bt"><b>下一步：选择采样方式</b></span>
+    <span class="bd" id="bannerText"></span>
+    <kbd>F1</kbd><span class="bx" id="bannerClose" title="稍后再说（按 F1 或点顶栏可随时打开）">✕</span>
   </div>
 
   <div id="center">
@@ -370,7 +452,8 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
       <div id="logItems"></div>
       <div id="eventLine"><span class="tri">▸</span><span id="eventText"></span></div>
     </div>
-    <span id="holdChip" class="chip ghost click" title="速度保持辅助（Y）：按住平移键给目标速度，松手自动刹停"><kbd>Y</kbd>速度保持：关</span>
+    <span id="holdChip" class="chip ghost click" title="速度保持辅助（Y）：默认开启，按住平移键给目标速度，松手自动刹停；按 Y 关闭后回到纯手动（松手保持原速漂移）"><kbd>Y</kbd>速度保持：开</span>
+    <span id="helpChip" class="chip ghost click" title="键位表（H）：任何状态下都能调出完整键位与操作提示"><kbd>H</kbd>键位</span>
     <span id="detail" class="chip ghost click" title="切换简洁 / 完整视图（Tab）"><kbd>Tab</kbd>详情</span>
     <span id="fps"></span>
   </div>
@@ -379,24 +462,29 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
 </div>
 
 <div id="start" class="overlay"><div class="card">
-  <h1>天问二号 · 2016 HO3 采样模拟器<small>SAMPLE RETURN</small></h1>
-  <p class="lead">驾驶天问二号抵近高速自转的近地小行星 2016 HO3，用 <b>触碰</b>、<b>悬停</b>、<b>附着</b> 三种真实采样方式之一取得样品并安全复飞。</p>
-  <p>这是人类探测器第一次抵近 2016 HO3，也是国际上采样过的最小天体。任务目标：样品 ≥ 100 克 —— 只有附着采样能拿满。</p>
-  <div class="btns"><button class="btn primary" id="btnStart">开始任务（巡航阶段 · 距 500 米）</button><button class="btn" id="btnQuick">快速开始（下降阶段 · 距 60 米）</button><button class="btn" id="btnDemo">自动演示（全程自动驾驶）</button></div>
+  <h1>小行星采样返回计划模拟器<small>SAMPLE RETURN</small></h1>
+  <p class="lead">驾驶探测器抵近一颗高速自转的近地小行星，用 <b>触碰</b>、<b>悬停</b>、<b>附着</b> 三种采样方式之一取得样品并安全复飞。</p>
+  <p>目标天体直径不到四十米，却每 28 分钟自转一周：表面重力只有地球的十万分之一，赤道上的离心力几乎抵掉引力。任务目标：样品 ≥ 100 克 —— 只有附着采样能拿满。</p>
+  <div class="btns"><button class="btn primary" id="btnStart" disabled>开始任务（巡航阶段 · 距 500 米）</button><button class="btn" id="btnQuick" disabled>快速开始（下降阶段 · 距 60 米）</button><button class="btn" id="btnDemo" disabled>自动演示（全程自动驾驶）</button></div>
+  <div class="load" id="loadState"><i></i><span>正在初始化…</span></div>
   <div class="keys" id="keyTable"></div>
-  <p class="tip">松手后探测器会保持原速度继续漂移 —— 想停下来必须反向喷气；按 <b>Y</b> 打开「速度保持」就省掉反向喷气：按住平移键给目标速度，松手自动刹停。鼠标右键拖动环绕观察，滚轮缩放，鼠标左键点表面设采样点。</p>
-  <p class="tip">嫌快：点顶栏「时间 ×8」或按 <b>[</b> 降到 ×1 / ×2 / ×4 慢档，贴近地表手动对准更从容。不想自己飞：按 <b>Q</b> 接通自动驾驶 —— 选好采样点（B）与采样模式（T），它会自己飞过去采样；按住任意飞行键随时接管。</p>
+  <p class="tip">游戏中随时按 <b>H</b> 调出完整键位表（打开时仿真暂停，关闭后继续）。<b>速度保持</b>默认开启：按住平移键给目标速度，松手自动刹停；按 <b>Y</b> 可关闭，回到纯手动——松手后探测器保持原速度漂移，要停必须反向喷气。右键拖动环绕观察，滚轮缩放，左键点表面设采样点。</p>
+  <p class="tip">嫌快：按 <b>[</b> 降到 ×1 / ×2 / ×4 慢档，贴近地表对准更从容。不想自己飞：按 <b>Q</b> 接通自动驾驶，选好采样点（B）与采样模式（T），它会自己飞过去采样；按住任意飞行键随时接管。</p>
 </div></div>
 
-<div id="help" class="overlay hidden"><div class="card">
-  <h1>控制说明</h1>
-  <div class="keys" id="keyTable2"></div>
-  <p class="tip">平移与姿态完全解耦：WASD 是平移推力，IJKL / UO 是姿态力矩。转起来之后要反向喷气才能停。导航相机（V 循环）用于最后 10 米的精确对准：十字准星就是激光测距点。</p>
-  <div class="btns"><button class="btn primary" id="btnHelpClose">关闭（H）</button></div>
+<div id="pick" class="overlay hidden"><div class="card" style="width:min(74em,96vw)">
+  <h1 id="pickTitle">选择采样方式<small>SAMPLING MODE</small></h1>
+  <p class="tip" id="pickLead">三种方式的样品量与风险差别很大。选好后按「开始下降」—— 下降途中可以再打开本页更换。</p>
+  <div class="pickGrid" id="pickGrid"></div>
+  <div class="pickFoot">
+    <p class="tip" id="pickHint"></p>
+    <div class="btns"><button class="btn" id="btnPickBack">返回（Esc）</button><button class="btn primary" id="btnPickGo">开始下降（Enter）</button></div>
+  </div>
 </div></div>
 
 <div id="pause" class="overlay hidden"><div class="card" style="width:min(32em,90vw)">
   <h1>已暂停</h1>
+  <p class="tip">按 <b>H</b> 查看键位表，按 <b>P</b> / <b>Esc</b> 继续。</p>
   <div class="btns"><button class="btn primary" id="btnResume">继续（P）</button><button class="btn" id="btnRestart2">重新开始</button><button class="btn" id="btnQuick2">快速开始</button><button class="btn" id="btnDemo2">自动演示</button></div>
 </div></div>
 
@@ -405,21 +493,78 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
   <div class="btns"><button class="btn primary" id="btnRestart">重新开始</button><button class="btn" id="btnQuick3">快速开始</button><button class="btn" id="btnDemo3">自动演示</button></div>
 </div></div>
 
+<!-- 键位表：一份模板，开始卡片与游戏内浮层共用；由下面的普通 <script> 在解析阶段立刻克隆，
+     不等 ES 模块（three.js + 14 MB 小行星模型）加载完 —— 刷新进来第一帧就是完整的键位教程 -->
+<template id="keyTableTpl">
+  <h4>飞行 · 平移推力</h4>
+  <div><b>W / S</b><span>前进 / 后退</span></div>
+  <div><b>A / D</b><span>左移 / 右移</span></div>
+  <div><b>R / F</b><span>上升 / 下降（空格 = 上升）</span></div>
+  <div><b>Shift（按住）</b><span>化学主发动机</span></div>
+  <div><b>Z / X</b><span>主发动机油门 增 / 减</span></div>
+  <h4>飞行 · 姿态力矩</h4>
+  <div><b>I / K（↑ / ↓）</b><span>抬头 / 低头</span></div>
+  <div><b>J / L（← / →）</b><span>左偏航 / 右偏航</span></div>
+  <div><b>U / O</b><span>左滚 / 右滚</span></div>
+  <h4>任务与推进</h4>
+  <div><b>Enter</b><span>进入下降阶段</span></div>
+  <div><b>E</b><span>执行 / 确认当前步骤</span></div>
+  <div><b>F1</b><span>采样方式选择卡（下降前自动弹出）</span></div>
+  <div><b>T</b><span>快速循环采样方式（下拉 触碰 / 悬停 / 附着）</span></div>
+  <div><b>B</b><span>切换采样点</span></div>
+  <div><b>Y</b><span>速度保持 开 / 关（默认开）</span></div>
+  <div><b>M</b><span>姿态匹配（跟随自转）开 / 关</span></div>
+  <div><b>G</b><span>离子电推进 开 / 关</span></div>
+  <div><b>Q</b><span>自动驾驶 接通 / 断开（按飞行键即接管）</span></div>
+  <div><b>[ / ]</b><span>时间加速 升 / 降一档（×1 … ×32）</span></div>
+  <h4>相机与载荷</h4>
+  <div><b>1 / 2 / 3</b><span>多光谱 / 雷达 / 热谱仪</span></div>
+  <div><b>N</b><span>工作灯 开 / 关</span></div>
+  <div><b>V</b><span>切换视角（第三人称 / 第一人称 / 导航）</span></div>
+  <div><b>C</b><span>视角复位</span></div>
+  <div><b>鼠标左键</b><span>点小行星表面设为采样点</span></div>
+  <div><b>鼠标右键拖动</b><span>环绕观察探测器</span></div>
+  <div><b>滚轮</b><span>缩放</span></div>
+  <h4>界面</h4>
+  <div><b>H</b><span>键位表（本页）</span></div>
+  <div><b>Tab</b><span>简洁 / 完整视图（左右数据栏）</span></div>
+  <div><b>P / Esc</b><span>暂停</span></div>
+</template>
+
+<div id="help" class="overlay hidden"><div class="card" style="width:min(58em,94vw)">
+  <h1>键位表<small>CONTROLS</small></h1>
+  <p class="tip">任何状态下按 <b>H</b> 打开 / 关闭本页；从飞行中打开时仿真会暂停，关闭后继续。现在该按什么键，顶部中央的状态提示里一直都有。</p>
+  <div class="keys" id="keyTable2"></div>
+  <p class="tip">平移与姿态完全解耦：WASD 是平移推力，IJKL / UO 是姿态力矩，转起来之后要反向喷气才能停。速度保持（默认开）会替你完成「松手即刹停」这一下；按 Y 关掉就回到纯手动漂移。导航相机（V 循环）用于最后 10 米的精确对准：十字准星就是激光测距点。</p>
+  <div class="btns"><button class="btn primary" id="btnHelpClose">关闭（H）</button></div>
+</div></div>
+
+<script>
+  // 普通脚本，解析到这里就执行：把键位表填进开始卡片与游戏内浮层，早于模块脚本与首次绘制。
+  (function () {
+    var tpl = document.getElementById('keyTableTpl');
+    ['keyTable', 'keyTable2'].forEach(function (id) {
+      var box = document.getElementById(id);
+      if (box && tpl) box.appendChild(tpl.content.cloneNode(true));
+    });
+  })();
+</script>
+
 <div id="fade"></div>
 <div id="boot"></div>
 <script>
   // 启动提示。判据是「模块脚本真的加载失败」，而不是网址里有没有标记：
   // 浏览器拦截 ES 模块（直接双击 index.html，或浏览器没带 --allow-file-access-from-files）时给出明确提示；
-  // 用任何带开关的方式打开都能正常进游戏，不会误报。
+  // 用任何带开关的方式打开都能正常进游戏，不会误报。模型加载进度由开始卡片里的 #loadState 负责显示。
   (function () {
     var el = document.getElementById('boot'), failed = false;
     var fail = '<b>游戏模块没能加载</b><br>浏览器禁止 file:// 页面加载 ES 模块（js/*.js）。<br>请关掉本页，改用同目录下的 <b>启动游戏.bat</b> 打开。';
-    var slow = '<b>正在加载模块与小行星模型…</b><br>首次加载约 14 MB 的模型，请稍候。<br>若 10 秒后仍无响应：模块可能被浏览器拦截，请改用 <b>启动游戏.bat</b> 打开本页面。';
+    var slow = '<b>模块加载被阻塞</b><br>如果开始卡片上的加载提示一直停在「正在初始化」，<br>多半是浏览器拦了 ES 模块：请改用 <b>启动游戏.bat</b> 打开本页。';
     window.addEventListener('error', function (e) {
       var t = e.target;
       if (t && t.tagName === 'SCRIPT' && t.type === 'module') { failed = true; el.innerHTML = fail; el.classList.add('show'); }
     }, true);                                   // 资源加载错误不冒泡，但会经过捕获阶段
-    setTimeout(function () { if (!window.__twBooted && !failed) { el.innerHTML = slow; el.classList.add('show'); } }, 6000);
+    setTimeout(function () { if (!window.__twBooted && !failed) { el.innerHTML = slow; el.classList.add('show'); } }, 15000);
   })();
 </script>
 <script type="module" src="./js/main.js"></script>

@@ -83,7 +83,7 @@ export class Ending {
     this.sideB.crossVectors(this.dirB, UP).normalize();
     this.upB.crossVectors(this.sideB, this.dirB).normalize();
     this.hud.fade(0);
-    this.hud.toast('离开小行星', '离子电推进 · 飞离 2016 HO3');
+    this.hud.toast('离开小行星', '离子电推进 · 飞离目标小行星');
   }
 
   // ── 分离场景：以地球为背景，探测器在前景 ──
@@ -99,7 +99,7 @@ export class Ending {
     this.starsS = this.stars.clone(); s.add(this.starsS);
     const S = this.sunDir;
     // 地球：按真实距离算视直径。CONFIG.ending.sepEarthDistKm = 2.3 万公里 → 视直径约 31°，
-    // 在 40° 视场里是一颗占画面三分之一强的大圆盘 —— 真实的舱器分离画面就是这样，地球就在身后。
+    // 在 40° 视场里是一颗占画面三分之一强的大圆盘 —— 近地小天体采样返回的舱器分离画面就是这样，地球就在身后。
     // 近景（detail: 1）才叠高频细节，否则 31° 的圆面只有 88 个纹素宽，糊成一片。
     const D = 1500, ang = earthAngularDeg(CONFIG.ending.sepEarthDistKm);
     this.earthS = makeEarth(D * Math.tan(ang * DEG / 2), { sunW: S, atmo: 1.03, detail: 1, seg: 128 });
@@ -265,7 +265,7 @@ export class Ending {
     cam.lookAt(_v.copy(this.dirB2).multiplyScalar(-2.5).addScaledVector(UP, -2.2));
     cam.fov = 42; cam.updateProjectionMatrix();
     this.starsB.position.copy(cam.position);
-    if (t > 3.8 && !this.toast2) { this.toast2 = true; hud.toast('返回舱', '预计 2027 年底着陆'); }
+    if (t > 3.8 && !this.toast2) { this.toast2 = true; hud.toast('返回舱', '再入地球大气 · 下一个返回窗口着陆'); }
     if (t > 6.7 && !this.faded) { this.faded = true; hud.fade(1); }
     return t >= 7.6;
   }

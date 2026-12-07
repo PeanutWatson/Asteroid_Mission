@@ -16,7 +16,7 @@ import { Mission, MODE_NAMES } from './mission.js';
 import { Autopilot } from './autopilot.js';
 import { Hud } from './hud.js';
 import { AudioEngine } from './audio.js';
-import { Input } from './input.js';
+import { Input, PICK_KEYS } from './input.js';
 import { Ending } from './ending.js';
 import { makeEarth, earthDirFromSun, earthAngularDeg } from './earth.js';
 
@@ -88,7 +88,7 @@ const sprite = (color, opacity, scale, dist, dir) => {
 };
 sprite(new THREE.Color(14, 13, 11.5), 1, 240, 3500, sunDir);                                             // 日面
 sprite(0xfff1dc, 0.085, 2600, 3400, sunDir);                                                           // 日冕辉光（极淡）
-// 地球：距小行星 4300 万公里（2026-12-05 采样当天的真实器地距离），真实视直径只有 0.017°（1080p、48° 视场下半个像素）。
+// 地球：距小行星 4300 万公里（采样阶段的设定距离），真实视直径只有 0.017°（1080p、48° 视场下半个像素）。
 // 画面上按 CONFIG.earth.minAngularDeg 放大到「看得见、但依然只是远处一颗小蓝点」的圆面，并叠一层极淡的蓝色光晕；
 // 方向与结局演出共用（相对太阳相位角 35°，近乎满相），所以采样时看到的那颗蓝点，就是最后飞向的那颗地球。
 const earthDir = earthDirFromSun(sunDir);
@@ -99,7 +99,30 @@ earth.group.position.copy(earthDir).multiplyScalar(EARTH_D);
 sky.add(earth.group);
 
 // ── 小行星与探测器 ──
-const ast = await Asteroid.create({ level: CONFIG.quality.high.level });      // 读取模型资产（assets/asteroid.bin）后构造
+// 欢迎页（含键位表）是静态 HTML，首帧就能看到；这里只负责把「模型加载到哪一步」写回卡片，
+// 并在模块 / 模型全部就绪后才放开开始按钮 —— 加载期间按钮是灰的，不会出现「点了没反应」。
+const loadEl = document.getElementById('loadState');
+function setLoad(text, mode) {
+  if (!loadEl) return;
+  if (mode === 'done') { loadEl.classList.add('done'); return; }
+  loadEl.classList.toggle('bad', mode === 'bad');
+  const t = loadEl.querySelector('span');
+  if (t && t.textContent !== text) t.textContent = text;
+}
+const MB = 1048576;
+function onAstProgress(stage, loaded, total) {
+  if (stage === 'load') {
+    const pct = total > 0 ? Math.floor(loaded / total * 100) : 0;
+    setLoad(pct ? '正在加载小行星地形模型 ' + pct + ' %' : '正在加载小行星地形模型 · ' + (loaded / MB).toFixed(1) + ' MB');
+  } else setLoad('正在生成小行星表面与材质…');
+}
+let ast;
+try {
+  ast = await Asteroid.create({ level: CONFIG.quality.high.level, onProgress: onAstProgress });
+} catch (err) {
+  setLoad('小行星模型没能加载（' + ((err && err.message) || err) + '）。请改用同目录下的 启动游戏.bat 打开本页。', 'bad');
+  throw err;
+}
 scene.add(ast.group);
 const probe = new Probe(makeSunEnv(renderer, sunDir));
 scene.add(probe.group);
@@ -337,28 +360,192 @@ input.onClick = (x, y) => {
 
 // ── 状态：menu（开始界面）→ play ⇄ paused → ending → over ──
 let state = 'menu', last = performance.now(), fps = 60, frameNo = 0;
+let bannerDismissed = false;                                     // 决策横幅：玩家点过 ✕ 后本轮不再显示
 function start(quick) {
   ending.reset();
   mission.reset(quick);
+  bannerDismissed = false; syncBanner();                        // 新一局：横幅按新状态重新计算
   if (!quick) audio.deploy();
   updateMarker();
   rig.init = false; rig.view = 0; rig.blend = 1;
   input.orbit.yaw = 0; input.orbit.pitch = 0; input.orbit.zoom = 1;
   input.clearPressed();
-  for (const n of ['start', 'end', 'pause', 'help']) hud.show(n, false);
+  for (const n of ['start', 'end', 'pause', 'help', 'pick']) hud.show(n, false);
   hud.root.classList.remove('cine'); hud.fade(0);
   canvas.classList.remove('nav');
   state = 'play';
 }
 function setPaused(p) {
   if (p && state === 'play') { state = 'paused'; hud.show('pause', true); }
-  else if (!p && state === 'paused') { state = 'play'; hud.show('pause', false); hud.show('help', false); input.clearPressed(); last = performance.now(); }
+  else if (!p && state === 'paused') {
+    state = 'play'; hud.show('pause', false); last = performance.now();
+    if (!helpOpen()) hud.show('help', false);
+  }
 }
+// 键位表（H）：任何状态下都能调出。飞行中打开时仿真停住，但不弹「已暂停」卡片 —— 关闭后无缝继续。
+const helpOpen = () => !hud.el.help.classList.contains('hidden');
+let helpAuto = false;                       // 本次键位表是否由「飞行中按 H」自动暂停打开的
 function toggleHelp(force) {
-  const on = force === undefined ? hud.el.help.classList.contains('hidden') : force;
+  const on = force === undefined ? !helpOpen() : force;
+  if (on === helpOpen()) return;
   hud.show('help', on);
-  if (on && state === 'play') setPaused(true);
-  else if (!on && state === 'paused') setPaused(false);
+  input.clearPressed();
+  if (on) {
+    if (state === 'play') { helpAuto = true; state = 'paused'; }
+    hud.show('pause', false);                                   // 键位表独占画面，背后不透出暂停卡片
+  } else if (helpAuto) {
+    helpAuto = false;
+    if (state === 'paused') { state = 'play'; hud.show('pause', false); last = performance.now(); }
+  } else if (state === 'paused') hud.show('pause', true);        // 原本就是手动暂停：关闭键位表后回到暂停卡片
+}
+
+// ── 决策横幅：「采样方式还没选」的常驻提醒 ──
+// B 方案：扫描完成时不打断飞行，只在顶部挂一条明显的横幅；玩家点它（或按 F1）才打开选择卡。
+// 必须常驻 —— 3.5 s 就消失的 toast 一旦错过就再也回不来，而这是本次任务最关键的决定。
+const bannerEl = document.getElementById('banner');
+function bannerWant() {
+  return !mission.modeChosen && !bannerDismissed && !!mission.site.scanned
+    && (mission.phase === 'survey' || mission.phase === 'descent')
+    && state !== 'menu' && state !== 'over' && !hud.root.classList.contains('cine');
+}
+// 引导卡（#center）整体下移到横幅下方。这里用实际量到的高度写 inline top，
+// 不用 #hud 上的 class：hud.syncRoot() 每次重建 className 都会把它擦掉。
+function layoutBanner() {
+  const center = document.getElementById('center');
+  if (!bannerEl.classList.contains('on')) { center.style.top = ''; return; }
+  center.style.top = (bannerEl.offsetTop + bannerEl.offsetHeight + Math.round(window.innerHeight * 0.014)) + 'px';
+}
+function syncBanner() {
+  const want = bannerWant();
+  if (bannerEl.classList.contains('on') === want) return;         // 状态没变就不碰 DOM（避免每帧强制重排）
+  bannerEl.classList.toggle('on', want);
+  layoutBanner();
+}
+window.addEventListener('resize', layoutBanner);                  // 字号随窗口变，横幅高度也会变
+// 注意：onScanned 必须挂在这里、而不是 mission.reset() 之前只赋一次 —— reset() 会把回调重置成空函数，
+// 那样只有第一局能收到「扫描完成」。这里在构造之后再挂上，reset 内部不会覆盖它（见 mission.js 构造函数）。
+const bannerTextEl = document.getElementById('bannerText');
+mission.onScanned = () => {                                     // 扫描完成：横幅亮起并呼吸一下，提示「有个决定没做」
+  if (mission.modeChosen) return;
+  bannerDismissed = false;
+  bannerTextEl.textContent = '扫描结果已出 · 按 F1 或点这里';
+  syncBanner();
+  bannerEl.classList.remove('pulse');
+  void bannerEl.offsetWidth;                                    // 重新触发动画
+  bannerEl.classList.add('pulse');
+  hud.log('采样点已扫描：按 F1（或点顶部横幅）选择采样方式', 'warn');
+};
+function dismissBanner() { bannerDismissed = true; syncBanner(); }
+
+// ── 采样方式选择卡（F1 / 顶栏模式标签 / 第一次进入下降阶段时自动弹出）──
+// 采样方式是全局决策：三种方式的样品量与失败风险差别极大，不能靠盲按 T 循环去猜。
+// 卡片独占画面、仿真暂停；选中即写入 mission.mode（下降中换方式会重置下降检查单）。
+const MODE_ORDER = ['touch', 'hover', 'anchor'];
+// 三种方式的取舍：一句话说清「图什么 / 付出什么」，而不是只堆数据。
+const PICK_META = {
+  touch: { tag: '新手推荐', desc: '悬停在 4 m，采样触手自己伸下去触地，然后自动复飞 —— 全程不落地。样品偏少，但几乎不会失败。', risk: 1 },
+  hover: { tag: '折中', desc: '靠 RCS 把位置钉在 0.5 m 以内并保持 20 s，机械臂下探采集。样品够用，但全程要用手抵消漂移。', risk: 2 },
+  anchor: { tag: '收益最高', desc: '展开缓冲腿落到地表，锚固钻扎进表层，四点采样后再放样。唯一能拿满目标样品量，但六步流程错一步就前功尽弃。', risk: 3 },
+};
+const pickOpen = () => !hud.el.pick.classList.contains('hidden');
+function pickCond(m) {
+  const S = CONFIG.sampling, A = S.anchor;
+  if (m === 'touch') return { ok: true, text: '任何采样点都可以：不落地，只要求悬停稳定' };
+  if (m === 'hover') return { ok: true, text: '任何采样点都可以：要求悬停位置误差 ≤ ' + S.hover.posTol + ' m' };
+  return mission.site.attachable
+    ? { ok: true, text: '当前采样点在两极可附着区（距自转轴 ≤ ' + CONFIG.asteroid.attachRho + ' m）' }
+    : { ok: false, text: '需要两极可附着区（距自转轴 ≤ ' + CONFIG.asteroid.attachRho + ' m）：当前点靠赤道，离心力会把探测器甩开 —— 先按 B 换点' };
+}
+const pips = (n) => '<span class="pips ' + ['low', 'mid', 'high'][n - 1] + '">' + [1, 2, 3].map((i) => '<i class="' + (i <= n ? 'on' : '') + '"></i>').join('') + '</span>';
+function pickHtml() {
+  const S = CONFIG.sampling, A = S.anchor;
+  const rows = {
+    touch: ['' + S.touch.massMin + '–' + S.touch.massMax + ' g', '触地速度 > ' + S.touch.contactSpeedMax + ' m/s'],
+    hover: ['' + S.hover.massMin + '–' + S.hover.massMax + ' g', '位置误差 > ' + S.hover.posTol + ' m'],
+    anchor: ['' + (A.points * A.massPerPoint) + ' g', '预压超 ' + A.pressMax + ' s 会吹散'],
+  };
+  return MODE_ORDER.map((m) => {
+    const meta = PICK_META[m], c = pickCond(m), r = rows[m], on = mission.mode === m;
+    const isRec = m === 'touch' && !mission.modeChosen;
+    const idx = MODE_ORDER.indexOf(m) + 1;
+    return '<button class="pickCard' + (on ? ' on' : '') + (isRec ? ' rec' : '') + '" data-mode="' + m + '"' + (c.ok ? '' : ' disabled') + '>' +
+      '<h3>' + MODE_NAMES[m].replace('采样', '') + '采样<kbd>' + idx + '</kbd><span class="pcTag">' + meta.tag + '</span></h3>' +
+      '<p class="pcDesc">' + meta.desc + '</p>' +
+      '<dl>' +
+        '<dt>样品量</dt><dd>' + r[0] + (m === 'anchor' ? '（唯一能拿满 ' + S.goalMass + ' g）' : '') + '</dd>' +
+        '<dt>操作难度</dt><dd>' + pips(meta.risk) + '</dd>' +
+        '<dt>主要风险</dt><dd>' + r[1] + '</dd>' +
+      '</dl>' +
+      '<p class="pcNeed ' + (c.ok ? 'ok' : 'bad') + '">' + (c.ok ? '✓ ' : '✕ ') + c.text + '</p>' +
+      '</button>';
+  }).join('');
+}
+function renderPick() {
+  hud.el.pickGrid.innerHTML = pickHtml();
+  for (const b of hud.el.pickGrid.querySelectorAll('.pickCard')) {
+    b.addEventListener('click', () => {
+      if (b.disabled) return;
+      if (mission.applyMode(b.dataset.mode)) { audio.beep(); renderPick(); }
+    });
+  }
+  const go = document.getElementById('btnPickGo');
+  const inDescent = mission.phase === 'descent';
+  go.textContent = inDescent ? '继续下降（Enter）' : '开始下降（Enter）';
+  document.getElementById('btnPickBack').textContent = inDescent ? '关闭（Esc）' : '返回（Esc）';
+  const hint = document.getElementById('pickHint');
+  hint.textContent = inDescent
+    ? '下降途中换方式会重置下降检查单，需要重新核对目标悬停高度（' + mission.hoverAltFor() + ' m）。'
+    : '选好后按「开始下降」进入下降阶段；下降途中随时可以按 F1 回到本页更换。';
+  hint.style.color = inDescent ? 'var(--warn)' : '';
+  syncModeChip();
+  syncBanner();                                                 // 选完方式后横幅立即消失
+}
+// 顶栏采样方式标签：未选定方式时显示「· 待选」并高亮，让玩家知道这里有个决定没做
+function syncModeChip() {
+  const e = hud.el.modeChip;
+  hud.set('modeChip', mission.modeChosen ? MODE_NAMES[mission.mode] : MODE_NAMES[mission.mode] + ' · 待选');
+  const pre = mission.phase === 'cruise' || mission.phase === 'survey' || mission.phase === 'descent';
+  e.classList.toggle('on', !mission.modeChosen && pre);
+}
+function openPick() {
+  if (pickOpen()) return;
+  renderPick();
+  hud.show('pick', true);
+  hud.show('pause', false); hud.show('help', false);
+  if (state === 'play') { pickAuto = true; state = 'paused'; }
+}
+let pickAuto = false;
+function closePick() {
+  if (!pickOpen()) return;
+  hud.show('pick', false);
+  if (pickAuto) { pickAuto = false; if (state === 'paused') { state = 'play'; last = performance.now(); } }
+  else if (state === 'paused') hud.show('pause', true);
+}
+function togglePick() { if (pickOpen()) closePick(); else openPick(); }
+
+// 卡片打开时，数字键 / Enter / Esc 直接在 keydown 里处理，不进「下一帧才消费」的按键队列 ——
+// 否则同一帧里连按（比如 3 选附着、紧接着 Enter 开始下降）会丢掉后一个键。
+const PICK_BIND = { Digit1: 'p1', Digit2: 'p2', Digit3: 'p3', Numpad1: 'p1', Numpad2: 'p2', Numpad3: 'p3', Enter: 'enter', NumpadEnter: 'enter', Escape: 'close', KeyP: 'close' };
+window.addEventListener('keydown', (e) => {
+  if (!pickOpen() || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const tag = e.target && e.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  const a = PICK_BIND[e.code];
+  if (!a) return;
+  e.preventDefault();
+  e.stopPropagation();                                          // 抓住阶段拦下：不再进 input 的队列
+  if (a === 'close') closePick();
+  else if (a === 'enter') pickGo(true);
+  else if (mission.applyMode(MODE_ORDER[+a[1] - 1])) { audio.beep(); renderPick(); }
+}, true);// 「开始下降」：
+//   · 卡片里点：先按当前选中的方式落地，再关闭卡片继续飞
+//   · Enter / 「开始下降」按钮：没选过方式就先弹卡让玩家选，选过就直接进下降
+function pickGo(inCard) {
+  if (mission.phase !== 'descent') {
+    if (!mission.modeChosen) { openPick(); return; }           // 第一次：先让玩家明确选一种
+    mission.beginDescent();
+  }
+  if (inCard) closePick();
 }
 
 function syncScene(dt) {
@@ -380,14 +567,30 @@ function frame(now) {
   applySpeed();
   refreshAutoUi();
   refreshHoldUi();
+  syncBanner();
+  syncModeChip();
   input.update();
   if (state === 'play' || state === 'paused') {
     if (input.take('view')) setView((rig.view + 1) % 3);
-    if (input.take('pause')) setPaused(state === 'play');
+    if (input.take('pause')) {
+      if (helpOpen()) toggleHelp(false);
+      else if (pickOpen()) closePick();                          // Esc 先关采样方式卡，再退出暂停
+      else setPaused(state === 'play');
+    }
   } else if (state === 'menu' || state === 'over') {
     if (input.take('enter')) { start(false); return; }
     input.take('pause'); input.take('view');
   }
+  if (pickOpen()) {                                              // 卡片独占时只响应卡片自己的键，飞行键一律吞掉
+    if (input.take('pick')) closePick();
+    for (let i = 1; i <= 3; i++) if (input.take('p' + i)) { if (mission.applyMode(MODE_ORDER[i - 1])) { audio.beep(); renderPick(); } }
+    if (input.take('enter')) pickGo(true);
+    input.drop(PICK_KEYS);                                       // 其余卡片键不再漏给任务状态机
+  } else {
+    if (input.take('pick')) openPick();
+    if (input.take('enter') && (mission.phase === 'cruise' || mission.phase === 'survey')) pickGo(false);   // 第一次进入下降：先弹卡
+  }
+
   if (input.take('camReset')) { input.orbit.yaw = 0; input.orbit.pitch = 0; input.orbit.zoom = 1; }
   if (input.take('autopilot')) toggleAuto();
   if (input.take('speedUp')) setSpeed(speedIdx + 1);
@@ -442,8 +645,16 @@ on('speedChip', () => setSpeed(speedIdx + 1));
 on('btnDemo', () => startDemo()); on('btnDemo2', () => startDemo()); on('btnDemo3', () => startDemo());
 // 顶栏 / 采样点面板里的文字也能点：等价于按 T / B
 const pressKey = (a) => { if (state === 'play') input.pressed.add(a); };
-on('modeChip', () => pressKey('mode')); on('sName', () => pressKey('site')); on('siteId', () => pressKey('site'));
+on('modeChip', () => openPick());                                // 顶栏模式标签 = 采样方式入口（按 F1 同效）
+bannerEl.addEventListener('click', (e) => {
+  if (e.target.closest('#bannerClose')) { dismissBanner(); return; }   // ✕：稍后再说
+  openPick();
+});
+on('btnPickGo', () => pickGo(true));
+on('btnPickBack', () => closePick());
+on('sName', () => pressKey('site')); on('siteId', () => pressKey('site'));
 on('holdChip', () => pressKey('hold'));
+on('helpChip', () => toggleHelp());                              // 底栏「H 键位」：鼠标也能叫出键位表
 input.onGesture = () => audio.unlock();
 
 // ── 时间加速档位（[ / ] 或顶栏）：改的是整体时间压缩 CONFIG.time.compression ──
@@ -467,12 +678,14 @@ function refreshAutoUi() {
   hud.el.apChip.classList.toggle('on', on);
 }
 function refreshHoldUi() {
-  const on = mission.hold, sus = on && mission.holdSuspended;
+  // 速度保持默认开；只要当前不是自动驾驶（含挂起）就显示「开」。自动驾驶接通时挂起，并由它接手平移控制
+  const on = mission.hold, sus = autopilot.engaged;
   hud.html('holdChip', '<kbd>Y</kbd>速度保持：' + (on ? (sus ? '开 · 让位' : '开') : '关'));
-  hud.el.holdChip.classList.toggle('on', on);
+  hud.el.holdChip.classList.toggle('on', on && !sus);
 }
 function toggleAuto() {
   if (state !== 'play' && state !== 'paused') return;
+  if (helpOpen()) return;                                        // 键位表打开时不改飞行状态
   if (state === 'paused') setPaused(false);
   autopilot.toggle();
   refreshAutoUi();
@@ -523,5 +736,10 @@ mission.reset(true);                                              // 开始界�
 updateMarker();
 applyQuality(params.get('q') || 'high');
 hud.booted();
+setLoad('', 'done');
+for (const id of ['btnStart', 'btnQuick', 'btnDemo']) {           // 场景全部就绪后才放开开始按钮
+  const b = document.getElementById(id);
+  if (b) { b.disabled = false; b.title = ''; }
+}
 if (params.get('autostart')) start(false); else if (params.get('quick')) start(true);
 requestAnimationFrame(frame);

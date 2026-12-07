@@ -49,6 +49,8 @@ export class Mission {
     this.m = { alt: Infinity, hit: false, vz: 0, ve: 0, vn: 0, relSpeed: 0, omegaErr: 0, tilt: 0, lateral: 0, siteAlt: 0, siteDist: 0, siteRelSpeed: 0, dist: 0, rho: 0, temp: 150,
       closing: 0, surfDist: 0, siteLit: false, siteTemp: 150, nBody: new THREE.Vector3(0, 1, 0) };
     this.sunDir = new THREE.Vector3(...CONFIG.render.sunDir).normalize();
+    this.onScanned = () => {};                                   // 扫描完成回调（main.js 挂上「采样方式还没选」的横幅）。
+                                                                 // 【只在这里初始化，reset() 不碰】否则重新开局后回调会变成空函数。
     this.reset(false);
   }
 
@@ -76,8 +78,9 @@ export class Mission {
     this.phys.tSim = 0; this.phys.acc = 0;
     this.phase = quick ? 'descent' : 'cruise';
     this.mode = 'touch'; this.sub = null;
+    this.modeChosen = false;                                     // 玩家是否在「选择采样方式」卡里明确选过（false 时进入下降会先弹卡）
     this.auto = !!quick; this.ionOn = false;                     // 快速开始：已接通姿态匹配（M 可断开）
-    this.hold = false; this.holdSuspended = false;               // 速度保持辅助（Y）：默认关；自动驾驶接通时挂起（不抢它的虚拟按键）
+    this.hold = true; this.holdSuspended = false;                // 速度保持辅助（Y）：非自动驾驶时默认开启，按 Y 可手动关闭；自动驾驶接通时挂起（不抢它的虚拟按键）
     this.throttle = CONFIG.propulsion.mainThrottleDefault; this.lights = true; this.payload = 0;
     this.scanT = 0; this.scanInFov = false; this.fcV = 0; this.thV = 0;
     this.wingT = quick ? 1 : 0; this.wingTarget = 1;
@@ -94,7 +97,8 @@ export class Mission {
     this.setChecklist(quick ? this.descentList() : this.cruiseList());
     this.setSite(0);
     if (quick) this.site.scanned = true;
-    this.note(quick ? '快速开始：直接进入下降阶段（距采样点约 60 m），姿态匹配已接通（M 可断开）' : '任务开始：巡航阶段，自由飞行接近 2016 HO3。太阳翼展开中…', 'info');
+    this.note(quick ? '快速开始：直接进入下降阶段（距采样点约 60 m），姿态匹配已接通（M 可断开）· 速度保持默认开启（Y 关闭）· 按 H 查看键位表'
+      : '任务开始：巡航阶段，自由飞行接近目标小行星。速度保持默认开启（Y 关闭），按 H 查看键位表。太阳翼展开中…', 'info');
   }
 
   // ── 检查单 ──
@@ -147,17 +151,26 @@ export class Mission {
     if (this.phase === 'sampling' || this.phase === 'ascent' || isEnd(this.phase)) { this.note('当前阶段不能切换采样模式', 'warn'); return; }
     const next = MODES[(MODES.indexOf(this.mode) + 1) % 3];
     if (next === 'anchor' && !this.site.attachable) { this.note('附着采样只能在两极可附着区执行（距自转轴 ≤ ' + CONFIG.asteroid.attachRho + ' m），当前采样点不可锚固', 'warn'); this.audio.alarm(); return; }
-    this.mode = next;
+    this.applyMode(next);
+  }
+  // 设定采样方式：切换卡（主入口）与 T 键（兼容）都走这里，保证检查单 / 状态灯同步刷新。
+  // 返回 false 表示当前阶段不允许切换。下降阶段换模式会重置下降检查单（重新核对目标悬停高度）。
+  applyMode(m) {
+    if (this.mode === m) { this.modeChosen = true; return true; }
+    if (this.phase === 'sampling' || this.phase === 'ascent' || isEnd(this.phase)) { this.note('当前阶段不能切换采样模式', 'warn'); return false; }
+    if (m === 'anchor' && !this.site.attachable) { this.note('附着采样只能在两极可附着区执行，请先按 B 换点', 'warn'); this.audio.alarm(); return false; }
+    this.mode = m; this.modeChosen = true;
     if (this.phase === 'survey') this.check('s3');
     if (this.phase === 'descent') { this.setChecklist(this.descentList()); if (this.cleared) { this.check('d1'); this.check('d2'); } }
-    this.note('采样模式 → ' + MODE_NAMES[next], 'info');
+    this.note('采样方式 → ' + MODE_NAMES[m], 'info');
+    return true;
   }
   beginDescent() {
     if (this.phase !== 'survey' && this.phase !== 'cruise') return;
     if (this.mode === 'anchor' && !this.site.attachable) { this.note('附着采样只能在两极可附着区执行，请先按 B 换点', 'warn'); this.audio.alarm(); return; }
     this.phase = 'descent'; this.cleared = false; this.clearT = 0; this.warnedLow = false;
     this.setChecklist(this.descentList());
-    this.note('进入下降阶段：飞抵采样点上空 30 m，按 M 匹配自转', 'info');
+    this.note('进入下降阶段：飞抵采样点上空 ' + CONFIG.sampling.hoverAlt + ' m，按 M 匹配自转', 'info');
     this.audio.tripleBeep();
   }
   note(text, kind) { this.hud.log(text, kind); }
@@ -256,11 +269,7 @@ export class Mission {
       this.note(this.auto ? '姿态匹配已接通：采样轴对准采样点法向，角速度跟随自转' : '姿态匹配已断开', 'info');
       this.audio.beep();
     }
-    if (input.take('hold')) {
-      this.hold = !this.hold;
-      this.note(this.hold ? '速度保持已接通：按住平移键给目标速度，松手自动刹停' : '速度保持已断开：恢复纯手动（松手保持原速继续漂移）', 'info');
-      this.audio.beep();
-    }
+    // 速度保持（Y）不在这里：它是纯操作辅助，见 update() 里 isEnd 之外的处理
     if (input.take('mode')) this.cycleMode();
     if (input.take('site')) this.cycleSite();
     if (input.take('light')) { this.lights = !this.lights; this.probe.setLights(this.lights); }
@@ -282,6 +291,11 @@ export class Mission {
     this.realTime += dt;
     this.t0 += dt * CONFIG.time.compression;                      // 任务耗时按仿真秒计
     if (!isEnd(this.phase)) this.handleKeys(input);
+    if (input.take('hold')) {                                     // 速度保持是操作辅助，不受任务阶段限制（默认开，Y 切换）
+      this.hold = !this.hold;
+      this.note(this.hold ? '速度保持已接通：按住平移键给目标速度，松手自动刹停' : '速度保持已断开：恢复纯手动（松手保持原速继续漂移）', 'info');
+      this.audio.beep();
+    }
     this.measure();
     this.updatePayload(dt);
     if (contact) this.onContact(contact);
@@ -313,6 +327,7 @@ export class Mission {
         this.site.scanned = true; this.scanT = 0;
         this.note('扫描完成：' + this.site.name + ' · 承载强度 ' + Math.round(this.site.strengthKPa) + ' kPa（' + this.site.clsText() + '）· 坡度 ' + fmt(this.site.slopeDeg, 1) + '°', 'ok');
         this.audio.beep();
+        this.onScanned();                                        // 通知界面：该提醒玩家选采样方式了（由 main.js 决定怎么提示）
       }
     } else if (!this.site.scanned) this.scanT = Math.max(0, this.scanT - dt * 2);
   }
@@ -455,7 +470,7 @@ export class Mission {
         ['a6', '⑥ 放样：释放前推力须归零'],
       ]);
       this.check('a1');
-      this.note('附着采样开始（世界首次）：展开缓冲腿，用 F 缓慢下降直到缓冲腿接触表面', 'info');
+      this.note('附着采样开始（首次附着）：展开缓冲腿，用 F 缓慢下降直到缓冲腿接触表面', 'info');
     }
     this.audio.beep();
   }
@@ -753,13 +768,19 @@ export class Mission {
       case 'survey': {
         const pct = Math.round(clamp(this.scanT / P.scanTime, 0, 1) * 100);
         g.status = '勘察阶段 · 绕飞选点';
-        g.goal = '用载荷扫描候选采样点，选定点位与采样模式';
+        g.goal = '用载荷扫描候选采样点，然后选采样方式（F1）并进入下降';
         cond('扫描采样点', this.site.scanned ? '已完成' : this.payload ? (this.scanInFov ? '扫描中 ' + pct + ' %' : '不在视场内') : '按 1 打开载荷', '', this.site.scanned);
         cond('距采样点', fmt(m.siteDist, 1), '≤ ' + P.scanRange + ' m', m.siteDist <= P.scanRange);
         cond('采样点在视场内', this.scanInFov ? '是' : '否', '', this.scanInFov);
         if (this.site.scanned) {
-          g.action = '选定采样点与模式，进入下降阶段';
-          g.keys = [['B', '换采样点'], ['T', '换模式'], ['Enter', '进入下降']];
+          // 采样方式是全局决策：还没选过时，把「选方式」放在最前面，按 Enter 会自动弹卡
+          if (!this.modeChosen) {
+            g.action = '先选采样方式（触碰 / 悬停 / 附着）';
+            g.keys = [['F1', '选择采样方式'], ['B', '换采样点'], ['Enter', '进入下降']];
+          } else {
+            g.action = '当前：' + MODE_NAMES[this.mode] + ' —— 进入下降阶段';
+            g.keys = [['Enter', '进入下降'], ['F1', '换采样方式'], ['B', '换采样点']];
+          }
         } else if (!this.payload) {
           g.action = '打开多光谱相机，把机腹对准采样点';
           g.keys = [['1', '多光谱'], ['2', '雷达'], ['3', '热谱']];
@@ -777,9 +798,9 @@ export class Mission {
       }
       case 'descent': {
         const hT = this.hoverAltFor();
+        g.status = '下降阶段 · ' + MODE_NAMES[this.mode] + (this.cleared ? '' : ' · 等待自转匹配');
         if (!this.cleared) {
-          g.status = '下降阶段 · 等待自转匹配';
-          g.goal = '在采样点上空 ' + S.hoverAltMin + '–' + S.hoverAltMax + ' m 完成自转匹配，取得下降许可';
+          g.goal = '在采样点上空 ' + S.hoverAltMin + '–' + S.hoverAltMax + ' m 完成自转匹配，取得下降许可（F1 可换采样方式）';
           cond('高度', fmt(m.siteAlt, 1), S.hoverAltMin + '–' + S.hoverAltMax + ' m', m.siteAlt >= S.hoverAltMin && m.siteAlt <= S.hoverAltMax);
           cond('水平偏差', fmt(m.lateral, 2), '≤ ' + S.lateralTol + ' m', m.lateral <= S.lateralTol);
           cond('角速度误差', fmt(m.omegaErr, 2), '≤ ' + S.omegaErrPct + ' %', m.omegaErr <= S.omegaErrPct);
@@ -806,8 +827,8 @@ export class Mission {
           cond('高度', altNum, hT + ' ±' + S.touchAltTol + ' m', atAlt);
           cond('下降率', fmtSigned(m.vz, 3), '≤ ' + S.descentRateMax + ' m/s', m.vz <= S.descentRateMax);
           cond('水平偏差', fmt(m.lateral, 2), '≤ 1 m', lateralOk);
-          if (this.atTouch) { g.action = '按 E 开始' + MODE_NAMES[this.mode]; g.keys = [['E', '开始采样']]; }
-          else { g.action = '按住 F 垂直下降，接近 ' + hT + ' m 时按 R 制动'; g.keys = [['F', '下降'], ['R', '制动']]; }
+          if (this.atTouch) { g.action = '按 E 开始' + MODE_NAMES[this.mode]; g.keys = [['E', '开始采样'], ['F1', '换方式']]; }
+          else { g.action = '按住 F 垂直下降，接近 ' + hT + ' m 时按 R 制动'; g.keys = [['F', '下降'], ['R', '制动'], ['F1', '换方式']]; }
         }
         break;
       }

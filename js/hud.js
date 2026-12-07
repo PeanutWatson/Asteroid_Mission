@@ -4,23 +4,6 @@ import { CONFIG } from './config.js';
 import { clamp, lerp, fmt, fmtSigned, fmtTime, DEG } from './util.js';
 import { MODE_NAMES } from './mission.js';
 
-const KEYS = [
-  ['W / S', '前进 / 后退（平移推力）'], ['A / D', '左移 / 右移（平移推力）'],
-  ['R / F', '上升 / 下降（平移推力）'], ['I / K', '抬头 / 低头（姿态力矩）'],
-  ['J / L', '左偏航 / 右偏航（姿态力矩）'], ['U / O', '左滚 / 右滚（姿态力矩）'],
-  ['Shift（按住）', '化学主发动机'], ['Z / X', '主发动机油门 增 / 减'],
-  ['G', '离子电推进 开 / 关'], ['M', '姿态匹配（跟随自转）开 / 关'],
-  ['E', '执行 / 确认（采样各步骤）'], ['T', '切换采样模式（触碰 / 悬停 / 附着）'],
-  ['B', '切换采样点'], ['鼠标左键', '点击小行星表面设为采样点'],
-  ['V', '切换视角（第三人称 / 第一人称 / 导航相机）'], ['C', '视角复位'],
-  ['1 / 2 / 3', '多光谱相机 / 探测雷达 / 热辐射谱仪'], ['N', '工作灯 开 / 关'],
-  ['Enter', '进入下降阶段'], ['P / Esc', '暂停'],
-  ['Q', '自动驾驶 接通 / 断开（按住任意飞行键即接管）'],
-  ['[ / ]', '时间加速 ×1 / ×2 / ×4 / ×8 / ×16 / ×32'],
-  ['Y', '速度保持 开 / 关（按住平移键给目标速度，松手自动刹停）'],
-  ['Tab', '简洁 / 完整视图（展开 / 收起左右数据栏）'], ['H', '控制说明'], ['鼠标右键拖动', '环绕观察探测器'],
-  ['滚轮', '缩放'], ['方向键', '与 I K J L 等效（姿态）'],
-];
 const STEP_ORDER = ['cruise', 'survey', 'descent', 'sampling', 'ascent', 'return'];
 const PH_LABELS = ['高度', '下降率', '水平偏差', '相对速度'];      // 读数列四行对应的条件灯标签（ms.guide.conds 里按标签取目标限值）
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -30,7 +13,7 @@ const IDS = ['modeChip', 'worldFirst', 'met', 'fAlt', 'fVz', 'fVe', 'fVn', 'fV',
   'steps', 'center', 'gStatus', 'gAction', 'gKeys', 'gProg', 'gProgText', 'gProgBar', 'gWarn',
   'event', 'eventLine', 'eventText', 'logItems', 'detail', 'gripL', 'gripR',
   'topbar', 'bottom', 'probeHud', 'siteLabel', 'earthLabel', 'earthArrow', 'earthText', 'toast', 'inst', 'instName', 'instInfo', 'instScale', 'instL0', 'instL1', 'instBar', 'navTc', 'navFt', 'noise', 'start', 'help', 'pause', 'end', 'endBody', 'fade', 'boot',
-  'btnSilence', 'btnQuality', 'speedChip', 'apChip', 'holdChip', 'phBrake'];
+  'btnSilence', 'btnQuality', 'speedChip', 'apChip', 'holdChip', 'phBrake', 'helpChip', 'pick', 'pickGrid', 'banner'];
 
 export class Hud {
   constructor() {
@@ -57,9 +40,6 @@ export class Hud {
     this.el.gripL.addEventListener('click', () => this.toggleSide('l'));
     this.el.gripR.addEventListener('click', () => this.toggleSide('r'));
     this.el.detail.addEventListener('click', () => this.toggleFull());
-    const html = KEYS.map((k) => '<div><b>' + k[0] + '</b><span>' + k[1] + '</span></div>').join('');
-    document.getElementById('keyTable').innerHTML = html;
-    document.getElementById('keyTable2').innerHTML = html;
     this.makeNoise();
   }
 
@@ -146,16 +126,16 @@ export class Hud {
     } else {
       const r = ms.report;
       e.innerHTML = '<div class="rating">' + r.rating + '<small>评级 ' + Math.round(r.score) + ' 分</small></div>' +
-        '<h1>任务完成</h1><p class="lead">样品已封装进返回舱，再入地球大气，预计 2027 年底着陆。</p>' +
+        '<h1>任务完成</h1><p class="lead">样品已封装进返回舱，再入地球大气，预计于下一个返回窗口着陆。</p>' +
         '<table class="rep">' +
-        '<tr><td>采样方式</td><td>' + r.modeName + (r.mode === 'anchor' ? '（世界首次）' : '') + '</td></tr>' +
+        '<tr><td>采样方式</td><td>' + r.modeName + (r.mode === 'anchor' ? '（首次附着）' : '') + '</td></tr>' +
         '<tr><td>采样质量</td><td>' + fmt(r.mass, 0) + ' g（目标 ≥ ' + r.goal + ' g）</td></tr>' +
         '<tr><td>任务耗时</td><td>仿真 ' + fmtTime(r.time) + '（真实 ' + fmtTime(r.realTime) + '）</td></tr>' +
         '<tr><td>推进剂消耗</td><td>化学 ' + fmt(r.chemUsed, 2) + ' kg · 离子 ' + fmt(r.ionUsed, 3) + ' kg</td></tr>' +
         '<tr><td>采样点</td><td>' + r.site + '（承载强度 ' + Math.round(r.strengthKPa) + ' kPa）</td></tr>' +
         '<tr><td>中止重试</td><td>' + r.aborts + ' 次</td></tr>' +
         (r.catapulted ? '<tr><td>弹射离场</td><td>推力未归零即释放（评级已扣分）</td></tr>' : '') +
-        '</table><p class="tip">主探测器将借地球引力飞往主带彗星 311P。' +
+        '</table><p class="tip">主探测器将借地球引力飞往下一站：一颗主带彗星。' +
         (r.mass >= r.goal ? '样品量达到 100 克目标。' : '只有附着采样能拿满 100 克 —— 风险与收益的取舍。') + '</p>';
     }
     this.show('end', true);
@@ -178,7 +158,9 @@ export class Hud {
 
     // 顶栏
     this.renderSteps(ms);
-    this.set('modeChip', MODE_NAMES[ms.mode]);
+    this.set('modeChip', ms.modeChosen ? MODE_NAMES[ms.mode] : MODE_NAMES[ms.mode] + ' · 待选');
+    e.modeChip.classList.toggle('on', !ms.modeChosen && (ms.phase === 'cruise' || ms.phase === 'survey' || ms.phase === 'descent'));
+    e.modeChip.title = '点击打开采样方式选择（F1）';
     e.worldFirst.classList.toggle('hidden', ms.mode !== 'anchor');
     this.set('met', fmtTime(ms.t0));
     this.set('fps', info.fps ? 'FPS ' + Math.round(info.fps) : '');
@@ -247,7 +229,7 @@ export class Hud {
     }
     if (this.view === 'nav') {
       const t = 11 * 3600 + 59 * 60 + ms.realTime, p2 = (v) => String(v).padStart(2, '0');
-      this.set('navTc', 'NAV-CAM 2026-12-05 ' + p2(Math.floor(t / 3600) % 24) + ':' + p2(Math.floor(t / 60) % 60) + ':' + p2(Math.floor(t % 60)) + '.' + Math.floor((t % 1) * 10));
+      this.set('navTc', 'NAV-CAM T+ ' + p2(Math.floor(t / 3600) % 24) + ':' + p2(Math.floor(t / 60) % 60) + ':' + p2(Math.floor(t % 60)) + '.' + Math.floor((t % 1) * 10));
       this.set('navFt', 'ALT ' + (m.hit ? fmt(m.alt, 2) + ' m' : '—— m') + ' · 帧 ' + String(Math.floor(ms.realTime * 12)).padStart(5, '0'));
     }
 

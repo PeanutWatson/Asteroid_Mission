@@ -554,15 +554,20 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
 <div id="boot"></div>
 <script>
   // 启动提示。判据是「模块脚本真的加载失败」，而不是网址里有没有标记：
-  // 浏览器拦截 ES 模块（直接双击 index.html，或浏览器没带 --allow-file-access-from-files）时给出明确提示；
-  // 用任何带开关的方式打开都能正常进游戏，不会误报。模型加载进度由开始卡片里的 #loadState 负责显示。
+  // 失败原因要分开报 —— 本地双击（file://）是浏览器拦截 ES 模块；HTTP 下则是依赖文件缺失 / 网络中断。
+  // 两种情况都给错了会把人带偏（曾经把线上 404 误报成「浏览器禁止 file://」）。
   (function () {
     var el = document.getElementById('boot'), failed = false;
-    var fail = '<b>游戏模块没能加载</b><br>浏览器禁止 file:// 页面加载 ES 模块（js/*.js）。<br>请关掉本页，改用同目录下的 <b>启动游戏.bat</b> 打开。';
+    var failFile = '<b>游戏模块没能加载</b><br>浏览器禁止 file:// 页面加载 ES 模块（js/*.js）。<br>请关掉本页，改用同目录下的 <b>启动游戏.bat</b> 打开。';
     var slow = '<b>模块加载被阻塞</b><br>如果开始卡片上的加载提示一直停在「正在初始化」，<br>多半是浏览器拦了 ES 模块：请改用 <b>启动游戏.bat</b> 打开本页。';
     window.addEventListener('error', function (e) {
       var t = e.target;
-      if (t && t.tagName === 'SCRIPT' && t.type === 'module') { failed = true; el.innerHTML = fail; el.classList.add('show'); }
+      if (!t || t.tagName !== 'SCRIPT' || t.type !== 'module') return;
+      failed = true;
+      var src = t.src ? t.src.replace(/^https?:\/\/[^/]+/, '') : 'js/main.js';
+      el.innerHTML = location.protocol === 'file:' ? failFile
+        : '<b>依赖模块加载失败</b><br>' + src + '<br>文件缺失或网络中断 —— 请刷新重试；本地运行时改用 <b>启动游戏.bat</b>。';
+      el.classList.add('show');
     }, true);                                   // 资源加载错误不冒泡，但会经过捕获阶段
     setTimeout(function () { if (!window.__twBooted && !failed) { el.innerHTML = slow; el.classList.add('show'); } }, 15000);
   })();

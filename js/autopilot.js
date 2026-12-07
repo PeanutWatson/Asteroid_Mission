@@ -263,7 +263,12 @@ export class Autopilot {
     }
 
     // ── 流程按键（E / Enter）──
-    if (ms.phase === 'descent') { if (ms.atTouch) this.tap('exec', 1); }
+    if (ms.phase === 'descent') {
+      // 到达采样高度就按 E。附着采样是一个动作包办「展开缓冲腿 + 进入六步流程」，
+      // 所以这里只判高度与下降许可，不再套 atTouch 的水平偏差门限（那会让 E 迟迟不按，玩家以为要手动放腿）。
+      const atAlt = m.hit && Math.abs(m.alt - ms.hoverAltFor()) <= S.touchAltTol;
+      if (ms.cleared && atAlt) this.tap('exec', 1);
+    }
     else if (ms.phase === 'sampling' && ms.mode === 'anchor') {
       if (ms.sub === 'press') { if (!ms.pressOn) this.tap('exec', 1); else if (ms.pressT >= A.pressWait) this.tap('exec', 1); }
       else if (ms.sub === 'release' && ms.pressOn) this.tap('exec', 0.2);

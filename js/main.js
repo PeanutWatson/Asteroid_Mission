@@ -696,8 +696,7 @@ function startDemo() {
   start(true);
   let mode = ['anchor', 'hover', 'touch'][demoCount % 3]; demoCount++;
   if (mode === 'anchor' && !mission.site.attachable) mode = 'hover';
-  mission.mode = mode;
-  mission.setChecklist(mission.descentList());
+  mission.applyMode(mode);                                        // 走正规入口：同步检查单 / 采样方式状态，避免演示中弹「还没选方式」横幅
   mission.note('自动演示：' + MODE_NAMES[mode] + ' —— 全程自动，按任意飞行键可随时接管', 'info');
   autopilot.engage();
   refreshAutoUi();

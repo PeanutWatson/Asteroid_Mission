@@ -120,7 +120,7 @@ export class Mission {
       ['d1', '飞抵采样点上空 ' + S.hoverAltMin + '–' + S.hoverAltMax + ' m（目标 ' + S.hoverAlt + ' m），水平偏差 ≤ ' + S.lateralTol + ' m'],
       ['d2', '按 M 匹配自转：角速度误差 < ' + S.omegaErrPct + ' %、倾角 < ' + S.tiltTolDeg + '°、相对速度 < ' + S.relSpeedTol + ' m/s'],
       ['d3', '垂直下降到 ' + this.hoverAltFor() + ' m（±' + S.touchAltTol + ' m），下降率 ≤ ' + S.descentRateMax + ' m/s'],
-      ['d4', '按 E 开始' + MODE_NAMES[this.mode]],
+      ['d4', this.mode === 'anchor' ? '按 E 展开缓冲腿并开始附着采样（六步全自动）' : '按 E 开始' + MODE_NAMES[this.mode]],
     ];
   }
 
@@ -846,8 +846,12 @@ export class Mission {
           cond('高度', altNum, hT + ' ±' + S.touchAltTol + ' m', atAlt);
           cond('下降率', fmtSigned(m.vz, 3), '≤ ' + S.descentRateMax + ' m/s', m.vz <= S.descentRateMax);
           cond('水平偏差', fmt(m.lateral, 2), '≤ 1 m', lateralOk);
-          if (this.atTouch) { g.action = '按 E 开始' + MODE_NAMES[this.mode]; g.keys = [['E', '开始采样'], ['F1', '换方式']]; }
-          else { g.action = '按住 F 垂直下降，接近 ' + hT + ' m 时按 R 制动'; g.keys = [['F', '下降'], ['R', '制动'], ['F1', '换方式']]; }
+          if (this.atTouch) {
+            g.action = this.mode === 'anchor' ? '按 E：展开缓冲腿并开始附着采样'
+              : this.mode === 'hover' ? '按 E：开始悬停采样（机械臂下探）'
+                : '按 E：开始触碰采样（采样触手伸出）';
+            g.keys = [['E', this.mode === 'anchor' ? '展开腿并采样' : '开始采样'], ['F1', '换方式']];
+          } else { g.action = '按住 F 垂直下降，接近 ' + hT + ' m 时按 R 制动'; g.keys = [['F', '下降'], ['R', '制动'], ['F1', '换方式']]; }
         }
         break;
       }
@@ -890,20 +894,21 @@ export class Mission {
           }[this.sub] || '');
           switch (this.sub) {
             case 'legs':
-              g.goal = '缓冲腿展开后按 F 缓慢下降，直到接触表面';
-              g.action = '缓冲腿展开中…';
+              g.goal = '缓冲腿展开后按住 F 缓慢下降，直到缓冲腿接触表面';
+              g.action = '缓冲腿自动展开中…展开完按住 F 下降';
+              g.keys = [['F', '下降']];
               prog('缓冲腿展开', Math.round(this.legsT * 100) + ' %', this.legsT, 1);
               break;
             case 'descend':
               g.goal = '缓冲腿接触表面，接触速度 ≤ ' + A.contactSpeedMax + ' m/s';
               cond('下降率', fmtSigned(m.vz, 3), '≤ ' + A.contactSpeedMax + ' m/s', m.vz <= A.contactSpeedMax);
               cond('水平偏差', fmt(m.lateral, 2), '≤ 1 m', lateralOk);
-              g.action = '按住 F 缓慢下降，直到缓冲腿触地';
-              g.keys = [['F', '下降']];
+              g.action = '按住 F 缓慢下降，缓冲腿触地后自动进入稳定';
+              g.keys = [['F', '下降（保持按住）'], ['R', '上升']];
               break;
             case 'settle':
               g.goal = '等待缓冲腿稳定';
-              g.action = '接触稳定中…';
+              g.action = '接触稳定中…（自动，无需按键）';
               prog('接触稳定', fmt(this.subT, 1) + ' / ' + A.settleTime + ' s', this.subT, A.settleTime);
               break;
             case 'press':
@@ -920,12 +925,12 @@ export class Mission {
               break;
             case 'drill':
               g.goal = '锚固钻压 ' + PR.anchorDrill + ' N 扎入表层';
-              g.action = '锚固机构扎入中…';
+              g.action = '锚固机构扎入中…（自动，无需按键）';
               prog('锚固', fmt(this.subT, 1) + ' / 2.5 s', this.subT, 2.5);
               break;
             case 'collect':
               g.goal = '逐点下探，采集表层样品';
-              g.action = '多点采样中…';
+              g.action = '多点采样中…（自动，无需按键）';
               prog('多点采样', this.point + ' / ' + A.points + ' 点 · 已收集 ' + fmt(this.sampleMass, 0) + ' g', this.subT, A.points * A.pointTime);
               break;
             case 'release':

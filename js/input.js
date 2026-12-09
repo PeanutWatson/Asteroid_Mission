@@ -9,6 +9,8 @@ const BIND = {
   KeyZ: 'throttleUp', KeyX: 'throttleDown', Digit1: 'p1', Digit2: 'p2', Digit3: 'p3', Numpad1: 'p1', Numpad2: 'p2', Numpad3: 'p3',
   Enter: 'enter', NumpadEnter: 'enter', KeyP: 'pause', KeyH: 'help', Escape: 'pause', KeyC: 'camReset', Tab: 'detail',
   KeyQ: 'autopilot', BracketLeft: 'speedDown', BracketRight: 'speedUp',          // Q 自动驾驶；[ ] 时间加速档位
+  Minus: 'volDown', Equal: 'volUp',                                              // - / = 背景音乐音量微调（录屏配解说用）
+  Comma: 'sfxDown', Period: 'sfxUp',                                             // , / . 音效音量微调（推进器 / 喷气）
 };
 // 「飞行键」：按住任意一个即视为玩家要手动接管（自动驾驶据此断开）
 export const FLY_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyR', 'KeyF', 'Space', 'KeyI', 'KeyK', 'KeyJ', 'KeyL', 'KeyU', 'KeyO',

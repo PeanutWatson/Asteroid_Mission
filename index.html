@@ -93,7 +93,7 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color:
 
 /* ── 顶栏：任务阶段进度条（青色只给当前阶段；已完成 / 未开始都是中性白） ── */
 #topbar .brand span { color: var(--w2); }
-#topbar .tools { gap: 0.55em; }
+#topbar .tools { gap: 0.45em; }
 #steps { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; flex: none; }
 #steps li { position: relative; padding: 0 0.75em; color: var(--w3); border: 1px solid transparent; white-space: nowrap; }
 #steps li + li { margin-left: 1.6em; }
@@ -198,6 +198,22 @@ kbd { font: inherit; font-weight: 600; color: #fff; padding: 0 0.45em; border: 1
 .btn.primary { background: rgba(79, 227, 255, 0.18); border-color: var(--acc); color: #fff; }
 .btn.primary:hover { background: rgba(79, 227, 255, 0.30); }
 .btn.sm { padding: 0.05em 0.55em; font-size: 0.9em; }
+/* 「音乐 / 音效」两条音量滑块：细轨道 + 方头滑块，视觉重量和 .btn.sm 对齐。
+   录屏配解说时把人声的空间留出来（BGM 10%~20%、音效 30%~40%）。窄屏先藏百分比数字，只留填充比例。 */
+.vol { pointer-events: auto; display: inline-flex; align-items: center; gap: 0.3em; font-size: 0.88em; color: var(--w2); cursor: pointer; }
+.vol > i { font-style: normal; color: var(--w2); line-height: 1; }
+.vol b { width: 2.5em; text-align: right; font-weight: 400; color: var(--w1); font-family: var(--f-val); font-variant-numeric: tabular-nums; }
+.vol input { -webkit-appearance: none; appearance: none; width: 3.4em; height: 1em; margin: 0; background: transparent; cursor: pointer; --p: 20%; }
+/* 轨道左段用白色填出「当前音量」的比例，右段保持发丝线，一眼能看出压到多少 */
+.vol input::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(90deg, var(--w2) var(--p), rgba(255, 255, 255, 0.22) var(--p)); }
+.vol input::-webkit-slider-thumb { -webkit-appearance: none; width: 0.5em; height: 0.92em; margin-top: -0.35em; background: var(--w1); border: none; }
+.vol input::-moz-range-track { height: 3px; background: linear-gradient(90deg, var(--w2) var(--p), rgba(255, 255, 255, 0.22) var(--p)); }
+.vol input::-moz-range-thumb { width: 0.5em; height: 0.92em; border: none; border-radius: 0; background: var(--w1); }
+.vol input:focus-visible { outline: 1px solid var(--acc); outline-offset: 3px; }
+.vol:hover > i, .vol:hover b { color: #fff; }
+.vol.off { opacity: 0.45; }
+/* 窄屏（≤1400px）先藏百分比数字，只留轨道的填充比例，给顶栏腾出宽度；值仍可用鼠标悬停 title 或拖动看到 */
+@media (max-width: 1400px) { .vol b { display: none; } }
 
 #siteLabel { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); padding: 0 0.6em; border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(6, 10, 14, 0.74); color: var(--w1); white-space: nowrap; font-size: 0.9em; }
 /* 地球标记：画面内浮在地球上方（被小行星挡住时变暗）；出画时贴到屏幕边缘，箭头指向地球 */
@@ -373,6 +389,8 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
       <span>T+ <b id="met">00:00:00</b></span>
       <span class="chip ghost click" id="speedChip" title="点击切换时间加速（[ / ]）">时间 ×8</span>
       <span class="chip ghost click" id="apChip" title="点击接通 / 断开自动驾驶（Q）">自动驾驶：关</span>
+      <label class="vol" id="volWrap" title="背景音乐音量（拖动，或按 - / = 微调；0% 即关掉 BGM）"><i>音乐</i><input type="range" id="bgmVol" min="0" max="100" step="5" value="20" aria-label="背景音乐音量"><b id="bgmVolVal">20%</b></label>
+      <label class="vol" id="sfxWrap" title="音效音量：推进器 / 喷气 / 蜂鸣（拖动，或按 Shift + - / = 微调）"><i>音效</i><input type="range" id="sfxVol" min="0" max="100" step="5" value="55" aria-label="音效音量"><b id="sfxVolVal">55%</b></label>
       <button class="btn sm" id="btnSilence" title="总增益拉到 0">静音：关</button>
       <button class="btn sm" id="btnQuality" title="切换画质（高 / 中 / 低）">画质：高</button>
       <button class="btn sm" id="btnPause" title="暂停（P / Esc）">暂停</button>
@@ -528,6 +546,8 @@ table.rep td:last-child { color: var(--w1); text-align: right; padding-right: 0;
   <h4>界面</h4>
   <div><b>H</b><span>键位表（本页）</span></div>
   <div><b>Tab</b><span>简洁 / 完整视图（左右数据栏）</span></div>
+  <div><b>- / =</b><span>背景音乐音量 减 / 加</span></div>
+  <div><b>, / .</b><span>音效音量 减 / 加</span></div>
   <div><b>P / Esc</b><span>暂停</span></div>
 </template>
 

@@ -245,7 +245,10 @@ export const CONFIG = {
   },
 
   // ───────────────────────── 音频 ─────────────────────────
-  audio: { master: 0.7, trueSilence: false, bgm: { src: 'assets/bgm.mp3', volume: 0.35 } },
+  // master = 音效（推进器 / 喷气 / 蜂鸣 / 钻压）的默认音量；bgm.volume = 背景音乐的默认音量。
+  // 两个都只是「第一次打开」的默认值：之后顶栏「音乐 / 音效」两条滑块随时可调，调过的值记在 localStorage，
+  // 下次打开沿用（不再受这里的默认值影响）。0.55 / 0.2 是给录屏配解说留人声空间的位置。
+  audio: { master: 0.55, trueSilence: false, bgm: { src: 'assets/bgm.mp3', volume: 0.2 } },
 
   // ───────────────────────── 画质档位 ─────────────────────────
   quality: {

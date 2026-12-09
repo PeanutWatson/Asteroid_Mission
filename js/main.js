@@ -595,6 +595,10 @@ function frame(now) {
   if (input.take('autopilot')) toggleAuto();
   if (input.take('speedUp')) setSpeed(speedIdx + 1);
   if (input.take('speedDown')) setSpeed(speedIdx - 1);
+  if (input.take('volUp')) setVol('bgm', audio.bgmVolume + 0.05);
+  if (input.take('volDown')) setVol('bgm', audio.bgmVolume - 0.05);
+  if (input.take('sfxUp')) setVol('sfx', audio.sfxVolume + 0.05);
+  if (input.take('sfxDown')) setVol('sfx', audio.sfxVolume - 0.05);
   if (input.take('help')) toggleHelp();
   if (input.take('detail')) hud.toggleFull();                             // Tab：简洁 / 完整视图
 
@@ -638,7 +642,7 @@ on('btnStart', () => start(false)); on('btnQuick', () => start(true)); on('btnQu
 on('btnRestart', () => start(false)); on('btnRestart2', () => start(false));
 on('btnResume', () => setPaused(false)); on('btnPause', () => setPaused(state === 'play'));
 on('btnHelpClose', () => toggleHelp(false));
-on('btnSilence', () => { audio.setTrueSilence(!audio.trueSilence); hud.set('btnSilence', '静音：' + (audio.trueSilence ? '开' : '关')); });
+on('btnSilence', () => { audio.setTrueSilence(!audio.trueSilence); hud.set('btnSilence', '静音：' + (audio.trueSilence ? '开' : '关')); syncVol(); });
 on('btnQuality', () => applyQuality({ high: 'mid', mid: 'low', low: 'high' }[quality]));
 on('apChip', () => toggleAuto());
 on('speedChip', () => setSpeed(speedIdx + 1));
@@ -656,6 +660,30 @@ on('sName', () => pressKey('site')); on('siteId', () => pressKey('site'));
 on('holdChip', () => pressKey('hold'));
 on('helpChip', () => toggleHelp());                              // 底栏「H 键位」：鼠标也能叫出键位表
 input.onGesture = () => audio.unlock();
+
+// ── 音量（顶栏「音乐 / 音效」两条滑块 + - / = 与 , / . 快捷键）：录屏配解说时把人声的位置留出来 ──
+// 调过的值进 localStorage，下次打开还是这个音量，不用每次录屏前重新拉。
+const volCtl = [
+  { key: 'bgm', el: document.getElementById('bgmVol'), out: document.getElementById('bgmVolVal'),
+    wrap: document.getElementById('volWrap'), get: () => audio.bgmVolume, set: (v) => audio.setBgmVolume(v, true) },
+  { key: 'sfx', el: document.getElementById('sfxVol'), out: document.getElementById('sfxVolVal'),
+    wrap: document.getElementById('sfxWrap'), get: () => audio.sfxVolume, set: (v) => audio.setSfxVolume(v, true) },
+];
+function syncVol() {
+  for (const c of volCtl) {
+    const pct = Math.round(c.get() * 100);
+    if (c.el.value !== String(pct)) c.el.value = String(pct);
+    c.el.style.setProperty('--p', pct + '%');                            // 轨道左侧白色填充的长度
+    c.out.textContent = pct + '%';
+    c.wrap.classList.toggle('off', pct === 0 || audio.trueSilence);      // 0% 或静音时整条控件变暗
+  }
+}
+function setVol(key, v) { volCtl.find((c) => c.key === key).set(v); syncVol(); }
+for (const c of volCtl) {
+  c.el.addEventListener('input', () => { audio.unlock(); c.set(c.el.value / 100); syncVol(); });
+  c.el.addEventListener('change', () => c.el.blur());                    // 松手就交还键盘：快捷键与飞行键继续生效
+}
+syncVol();
 
 // ── 时间加速档位（[ / ] 或顶栏）：改的是整体时间压缩 CONFIG.time.compression ──
 const SPEEDS = CONFIG.time.speeds;

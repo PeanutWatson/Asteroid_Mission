@@ -5,12 +5,17 @@
 import { CONFIG } from './config.js';
 import { clamp } from './util.js';
 
+// 两个音量记忆键：存百分数整数（0–100），方便在 devtools 里直接看懂
+const VOL_KEY = { bgm: 'tianwen.bgmVolume', sfx: 'tianwen.sfxVolume' };
+
 export class AudioEngine {
   constructor() {
     this.ctx = null; this.ready = false; this.unlocked = false;
     this.trueSilence = CONFIG.audio.trueSilence;
     this.turb = 0;
     this.bgm = null; this.bgmFailed = false;
+    this.bgmVolume = this.loadVol(VOL_KEY.bgm, CONFIG.audio.bgm && CONFIG.audio.bgm.volume);
+    this.sfxVolume = this.loadVol(VOL_KEY.sfx, CONFIG.audio.master);
     this.startBgm();
   }
 
@@ -20,9 +25,37 @@ export class AudioEngine {
     if (!B || !B.src) return;
     try {
       const a = this.bgm = new Audio(B.src);
-      a.loop = true; a.preload = 'auto'; a.volume = B.volume; a.muted = this.trueSilence;
+      a.loop = true; a.preload = 'auto'; a.volume = this.bgmVolume; a.muted = this.trueSilence;
       a.addEventListener('error', () => { this.bgmFailed = true; });
     } catch (e) { this.bgm = null; }
+  }
+
+  // 背景音乐 / 音效音量（0–1）：默认值写在 config，玩家调过就记在 localStorage —— 录屏前调好一次，下次打开还是这个音量
+  loadVol(key, def) {
+    try {
+      const v = parseFloat(localStorage.getItem(key));   // 存的是百分数（0–100）
+      if (Number.isFinite(v)) return clamp(v / 100, 0, 1);
+    } catch (e) { /* 隐私模式 / 禁用存储时会抛异常，退回默认值 */ }
+    return clamp(def || 0, 0, 1);
+  }
+  saveVol(key, v) { try { localStorage.setItem(key, String(Math.round(v * 100))); } catch (e) { /* 忽略 */ } }
+  // save = true 才写回 localStorage：拖动滑块时每帧都写没必要，松手 / 按快捷键时写一次就够
+  setBgmVolume(v, save) {
+    this.bgmVolume = clamp(v, 0, 1);
+    if (this.bgm) this.bgm.volume = this.bgmVolume;
+    if (save) this.saveVol(VOL_KEY.bgm, this.bgmVolume);
+    return this.bgmVolume;
+  }
+  // 音效音量：推进器 / 喷气 / 蜂鸣 / 钻压共用这一档。主总线与喷流总线同步改（喷流绕开了低通，但增益要跟手）
+  setSfxVolume(v, save) {
+    this.sfxVolume = clamp(v, 0, 1);
+    if (this.ready) {
+      const t = this.ctx.currentTime, g = this.trueSilence ? 0 : this.sfxVolume;
+      this.master.gain.setTargetAtTime(g, t, 0.03);
+      this.jetBus.gain.setTargetAtTime(g, t, 0.03);
+    }
+    if (save) this.saveVol(VOL_KEY.sfx, this.sfxVolume);
+    return this.sfxVolume;
   }
   playBgm() {
     const a = this.bgm;
@@ -45,13 +78,13 @@ export class AudioEngine {
     if (!ctx && !AC) return;
     ctx = this.ctx = ctx || new AC();
     this.master = ctx.createGain();
-    this.master.gain.value = this.trueSilence ? 0 : CONFIG.audio.master;
+    this.master.gain.value = this.trueSilence ? 0 : this.sfxVolume;
     this.muffle = ctx.createBiquadFilter(); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 2400; this.muffle.Q.value = 0.4;
     this.comp = ctx.createDynamicsCompressor(); this.comp.threshold.value = -16; this.comp.ratio.value = 5;
     this.master.connect(this.muffle); this.muffle.connect(this.comp); this.comp.connect(ctx.destination);
     // 喷流总线：绕开 2.4 kHz 低通（嘶声要亮），增益与主总线同步
     this.jetBus = ctx.createGain();
-    this.jetBus.gain.value = this.trueSilence ? 0 : CONFIG.audio.master;
+    this.jetBus.gain.value = this.trueSilence ? 0 : this.sfxVolume;
     this.jetBus.connect(this.comp);
     this.noiseBuf = this.makeNoise(2.5);
     this.whiteBuf = this.makeWhite(2.5);
@@ -163,7 +196,7 @@ export class AudioEngine {
   setTrueSilence(on) {
     this.trueSilence = on;
     if (this.ready) {
-      const t = this.ctx.currentTime, v = on ? 0 : CONFIG.audio.master;
+      const t = this.ctx.currentTime, v = on ? 0 : this.sfxVolume;
       this.master.gain.setTargetAtTime(v, t, 0.05); this.jetBus.gain.setTargetAtTime(v, t, 0.05);
     }
     if (this.bgm) this.bgm.muted = on;

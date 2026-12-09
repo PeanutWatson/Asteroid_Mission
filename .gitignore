@@ -10,3 +10,6 @@ verify/
 
 # 发布工具的本地标记（含内部应用标识，不入库）
 .wbapp_*.genie
+
+# 对外部署用的干净上传包（由 index.html + js/ + vendor/ + assets/ 复制而来，不入库）
+dist/
